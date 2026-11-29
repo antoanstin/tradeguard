@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 
 from .core.analysis import analyze
 from .data.demo import DemoMarket
-from .engine import Engine
+from .engine import market_labels, Engine
 from .models import TradingConfig
 
 TICK_SECONDS = float(os.getenv("TICK_SECONDS", "10"))  # demo: one 5-min bar per 10s
@@ -194,7 +194,7 @@ def speed(r: Speed):
 
 # ---------- data source ----------
 class DataSourceReq(BaseModel):
-    kind: str = Field(pattern="^(demo|replay)$")
+    kind: str = Field(pattern="^(demo|replay|replay_us)$")  # replay = NSE, replay_us = US stocks
     start_date: Optional[str] = None   # replay: first session to replay (YYYY-MM-DD)
     refresh: bool = False              # replay: ignore cache and re-download
 
@@ -213,13 +213,14 @@ def set_data_source(r: DataSourceReq):
     if r.kind == "demo":
         market = DemoMarket(seed=int(os.getenv("DEMO_SEED", "7")))
     else:
+        from .data.regions import BY_KIND
         from .data.replay import ReplayMarket  # needs yfinance
         try:
-            market = ReplayMarket(start_date=r.start_date, refresh=r.refresh)
+            market = ReplayMarket(start_date=r.start_date, refresh=r.refresh, region=BY_KIND[r.kind])
         except Exception as e:  # network / provider failure: keep current source
             raise HTTPException(502, f"Could not load real market data: {e}")
     engine.set_market(market)
-    if r.kind == "replay" and engine.store:
+    if r.kind != "demo" and engine.store:
         threading.Thread(target=_background_sync, daemon=True).start()  # archive newly downloaded bars
     return {**engine.market.info(), "tick_seconds": engine.tick_seconds}
 
@@ -230,19 +231,19 @@ def add_new_days():
     keeping the paper-trading history (unlike switching data source, which starts over)."""
     if engine.live is not None:
         raise HTTPException(409, "Not available in live mode")
-    if engine.market.kind != "replay":
+    region = getattr(engine.market, "region", None)
+    if region is None:
         raise HTTPException(400, "Switch to real-data replay first")
-    from datetime import timedelta
     from .data.replay import ReplayMarket
     last = engine.last_completed_day()
     try:
-        fresh = ReplayMarket(refresh=True)
+        fresh = ReplayMarket(refresh=True, region=region)
     except Exception as e:
         raise HTTPException(502, f"Could not download new data: {e}")
     new_days = [d for d in fresh.sessions if last is None or d > last]
     if not new_days:
         return {"new_days": 0, "last_played": str(last) if last else None,
-                "message": "No new trading days yet. New days appear after each market close (about 4-5 PM IST, Mon-Fri)."}
+                "message": f"No new trading days yet. {region.data_ready_note}"}
     fresh.reset(fresh.sessions.index(new_days[0]))
     try:
         engine.extend_market(fresh)
@@ -281,6 +282,7 @@ def market_overview():
                 sectors[meta["sector"]].append((m.ltp(sym) / m.prev_close(sym) - 1) * 100)
         return {
             "nifty": {"ltp": round(m.index_ltp(), 2), "change_pct": round(m.index_change_pct(), 2)},
+            **market_labels(m),
             "banknifty": m.banknifty(),
             "sectors": sorted(({"sector": k, "change_pct": round(sum(v) / len(v), 2), "stocks": len(v)}
                                for k, v in sectors.items()), key=lambda x: -x["change_pct"]),
@@ -558,6 +560,7 @@ def start_backtest(r: BacktestReq):
     JOBS[jid] = {"id": jid, "status": "running", "progress": 0.0, "message": "Loading real market data…",
                  "started_at": time.time(), "result_id": None, "error": None}
     cfg = engine.cfg  # live modes are locked, so this is always a paper config
+    region = _research_region()
 
     def work():
         from .backtest import backtest, save_result, walk_forward
@@ -566,7 +569,7 @@ def start_backtest(r: BacktestReq):
         job = JOBS[jid]
         try:
             with _bt_lock:
-                m = ReplayMarket(prefetch_fundamentals=False)
+                m = ReplayMarket(prefetch_fundamentals=False, region=region)
                 m._prefetch_fundamentals()
                 import bisect
                 from datetime import date as _d
@@ -683,6 +686,12 @@ def broker_checklist(r: ChecklistReq):
     return {**BROKER.status(), "live": live_checklist(engine, BROKER)}
 
 
+def _research_region():
+    """Backtests and training use the market currently loaded (NSE when on demo data)."""
+    from .data.regions import NSE
+    return getattr(engine.market, "region", None) or NSE
+
+
 # ---------- machine learning ----------
 class TrainReq(BaseModel):
     kinds: Optional[list] = None
@@ -705,6 +714,7 @@ def ml_train(r: TrainReq):
     JOBS[jid] = {"id": jid, "kind": "ml_train", "status": "running", "progress": 0.0, "message": "Loading real market data…",
                  "started_at": time.time(), "result_id": None, "error": None}
     cfg, params = engine.cfg, engine.strategy_params
+    region = _research_region()
 
     def work():
         from .data.replay import ReplayMarket
@@ -712,7 +722,7 @@ def ml_train(r: TrainReq):
         job = JOBS[jid]
         try:
             with _bt_lock:
-                m = ReplayMarket(prefetch_fundamentals=False)
+                m = ReplayMarket(prefetch_fundamentals=False, region=region)
                 m._prefetch_fundamentals()
                 def prog(f, msg):
                     job["progress"], job["message"] = round(f, 3), msg
@@ -760,10 +770,14 @@ def ml_activate(r: ActivateReq):
             engine.save_state("signal_source", None)
             return {"active": None}
         if not engine.market.is_real:
-            raise HTTPException(400, "Models are trained on real NSE data. Switch to real-data replay first.")
+            raise HTTPException(400, "Models are trained on real market data. Switch to real-data replay first.")
         meta, model = load_meta(r.model_id), load_model(r.model_id)
         if not meta or not model:
             raise HTTPException(404, "Model not found")
+        here = _research_region().code
+        if meta.get("market", "NSE") != here:
+            raise HTTPException(400, f"This model was trained on {meta.get('market', 'NSE')} data; the loaded market is {here}. "
+                                     "Train a model on this market first.")
         engine.signal_model = MLSignaler(model, r.min_ev_R, meta["id"], meta["validated"])
         engine._log("user", "ml_activated", {"model": meta["id"], "validated": meta["validated"], "min_ev_R": r.min_ev_R})
         engine.save_state("signal_source", {"model_id": meta["id"], "min_ev_R": r.min_ev_R})
@@ -780,15 +794,18 @@ def ml_predict(sym: str, model_id: Optional[str] = None):
             return {"available": False, "reason": "Predictions need real market data. Switch to real-data replay in Setup."}
         mid = model_id or (engine.signal_model.model_id if engine.signal_model else None)
         if not mid:
-            ms = list_models()
+            here = _research_region().code
+            ms = [m for m in list_models() if m.get("market", "NSE") == here]
             if not ms:
-                return {"available": False, "reason": "No model trained yet. Train one on the Models page."}
+                return {"available": False, "reason": f"No model trained on {'US' if here == 'US' else 'NSE'} data yet. Train one on the Models page."}
             mid = ms[0]["id"]
         if sym not in engine.market.meta:
             raise HTTPException(404, "Unknown symbol")
         model, meta = load_model(mid), load_meta(mid)
         if not model:
             raise HTTPException(404, "Model not found")
+        if (meta or {}).get("market", "NSE") != _research_region().code:
+            return {"available": False, "reason": "The selected model was trained on another market. Train one on this market."}
         pred = predict_one(model, engine.market, sym, engine.cfg.max_atr_pct if engine.cfg else 4.0)
         if pred is None:
             return {"available": False, "reason": "Not enough of today's bars yet (needs ~75 minutes of data)."}

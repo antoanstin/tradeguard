@@ -225,6 +225,9 @@ def validate(oos: Dict, avg_is_expectancy: float, cfg: TradingConfig) -> Dict:
     passed = all(checks.values())
     if passed:
         summary = "Passed. The strategy can move to extended paper trading. This is not a guarantee of future profit."
+    elif oos["trades"] == 0:
+        summary = ("Not validated: no trades were placed on data it had not seen, so there is nothing to judge. "
+                   "Check that stocks are eligible (data, fundamentals, liquidity) and that the filters are not too strict.")
     elif oos["net_pnl"] <= 0:
         summary = "Not validated: the strategy lost money on data it had not seen. Do not trade it with real money."
     else:

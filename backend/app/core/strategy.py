@@ -136,6 +136,7 @@ def _ema_vwap_setup(market, sym: str, analysis: Dict, p: StrategyParams) -> Opti
     base_vol = sum(v[-15:-3]) / 12
     vol_ok = recent_vol >= p.volume_mult * base_vol
     idx = market.index_change_pct()
+    ix = getattr(market, "index_name", "NIFTY")
     sma50 = analysis["daily"]["sma50"]
     price = c[-1]
 
@@ -144,7 +145,7 @@ def _ema_vwap_setup(market, sym: str, analysis: Dict, p: StrategyParams) -> Opti
         "EMA9 above EMA21 and rising": e9[-1] > e21[-1] and e9[-1] > e9[-2],
         f"RSI between {p.rsi_long_min:g} and {p.rsi_long_max:g} (momentum, not overbought)": p.rsi_long_min <= r <= p.rsi_long_max,
         "Volume confirming": vol_ok,
-        "NIFTY not falling (> -0.3%)": idx > -0.3,
+        f"{ix} not falling (> -0.3%)": idx > -0.3,
         "Daily trend up (above 50-day average)": (not p.require_daily_trend) or (sma50 is not None and price > sma50),
     }
     short_checks = {
@@ -152,7 +153,7 @@ def _ema_vwap_setup(market, sym: str, analysis: Dict, p: StrategyParams) -> Opti
         "EMA9 below EMA21 and falling": e9[-1] < e21[-1] and e9[-1] < e9[-2],
         f"RSI between {p.rsi_short_min:g} and {p.rsi_short_max:g} (weak, not oversold)": p.rsi_short_min <= r <= p.rsi_short_max,
         "Volume confirming": vol_ok,
-        "NIFTY not rising (< +0.3%)": idx < 0.3,
+        f"{ix} not rising (< +0.3%)": idx < 0.3,
         "Daily trend down (below 50-day average)": (not p.require_daily_trend) or (sma50 is not None and price < sma50),
     }
     sides = ((Side.BUY, long_checks), (Side.SELL, short_checks)) if p.allow_shorts else ((Side.BUY, long_checks),)

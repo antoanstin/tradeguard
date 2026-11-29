@@ -1,9 +1,12 @@
-"""Historical replay on REAL NSE data (Yahoo Finance).
+"""Historical replay on REAL market data (Yahoo Finance): NSE, or US stocks (see data/regions.py).
 
 Replays past trading sessions one 5-minute bar at a time through the same engine,
 risk manager and paper broker used everywhere else. While replaying session D, the
 engine only sees daily candles before D and intraday bars of D up to the current bar,
 so there is no look-ahead in prices.
+
+US prices are converted to INR at the previous day's USD/INR close, so all money in the
+app stays in rupees.
 
 Known limitation: fundamentals are the latest available, not as they were on D.
 """
@@ -11,17 +14,17 @@ import bisect
 import logging
 import threading
 from collections import defaultdict
-from datetime import date, datetime, time as dtime
+from datetime import date, datetime
 from typing import Dict, List, Optional
 
 from ..models import Candle
 from . import yahoo
 from .quality import check_candles
-from .universe import REAL_UNIVERSE
+from .regions import NSE, Region
 
 log = logging.getLogger("tradeguard.replay")
 IST = yahoo.IST
-NIFTY, BANKNIFTY = "^NSEI", "^NSEBANK"
+NIFTY, BANKNIFTY = NSE.index, NSE.index2
 MIN_SESSION_BARS = 70   # treat sessions with fewer index bars as incomplete
 MIN_DAILY_HISTORY = 200
 MISMATCH_PCT = 0.03     # intraday vs daily close disagreement that counts as a data mismatch
@@ -32,21 +35,45 @@ def _ist_date(ts: int) -> date:
     return datetime.fromtimestamp(ts, IST).date()
 
 
+def _scale(c: Candle, f: float) -> Candle:
+    return Candle(time=c.time, open=round(c.open * f, 2), high=round(c.high * f, 2), low=round(c.low * f, 2),
+                  close=round(c.close * f, 2), volume=c.volume)
+
+
 class ReplayMarket:
-    kind = "replay"
-    source = "Yahoo Finance (historical replay)"
-    label = "REAL DATA · historical replay"
     is_live = False
     is_real = True
 
     def __init__(self, universe: Optional[List[Dict]] = None, start_date: Optional[str] = None,
-                 refresh: bool = False, prefetch_fundamentals: bool = True):
-        universe = universe or REAL_UNIVERSE
+                 refresh: bool = False, prefetch_fundamentals: bool = True, region: Region = NSE):
+        if region.tz is None:
+            raise RuntimeError("Time zone data is missing (install the 'tzdata' package).")
+        self.region = region
+        self.kind, self.label = region.kind, region.label
+        self.source = "Yahoo Finance (historical replay)" if region is NSE else f"Yahoo Finance ({region.name}, historical replay)"
+        self.index_name, self.index2_name = region.index_name, region.index2_name
+        self.allow_shorts, self.charge_rates = region.allow_shorts, region.charge_rates
+        self.qty_step, self.min_order_value = region.qty_step, region.min_order_value
+        self._idx, self._idx2 = region.index, region.index2
+        universe = universe or region.universe
         syms = [u["symbol"] for u in universe]
-        daily = yahoo.fetch_candles(syms + [NIFTY, BANKNIFTY], "daily", refresh)
-        intra = yahoo.fetch_candles(syms + [NIFTY, BANKNIFTY], "intraday", refresh)
-        if NIFTY not in daily or NIFTY not in intra:
-            raise RuntimeError("Could not load NIFTY 50 data from Yahoo Finance; check your internet connection.")
+        extra = [region.fx_ticker] if region.fx_ticker else []
+        daily = yahoo.fetch_candles(syms + [self._idx, self._idx2] + extra, "daily", refresh, region=region)
+        intra = yahoo.fetch_candles(syms + [self._idx, self._idx2], "intraday", refresh, region=region)
+        if self._idx not in daily or self._idx not in intra:
+            raise RuntimeError(f"Could not load {region.index_name} data from Yahoo Finance; check your internet connection.")
+        self._fx: List = []  # [(date, INR per unit)] sorted, for converting prices to rupees
+        if region.fx_ticker:
+            from datetime import timezone as _tz
+            fx = daily.pop(region.fx_ticker, [])
+            if not fx:
+                raise RuntimeError(f"Could not load the {region.currency}/INR exchange rate from Yahoo Finance.")
+            self._fx = sorted((datetime.fromtimestamp(c.time + 12 * 3600, _tz.utc).date(), c.close) for c in fx if c.close > 0)
+            self._fx_dates = [d for d, _ in self._fx]
+            daily = {s: self._to_inr(cs, daily=True) for s, cs in daily.items() if not s.startswith("^")} | \
+                    {s: cs for s, cs in daily.items() if s.startswith("^")}
+            intra = {s: self._to_inr(cs) for s, cs in intra.items() if not s.startswith("^")} | \
+                    {s: cs for s, cs in intra.items() if s.startswith("^")}
 
         self.load_issues: Dict[str, str] = {}
         self.meta: Dict[str, Dict] = {}
@@ -58,19 +85,19 @@ class ReplayMarket:
                 self.load_issues[s] = "no intraday data"
             else:
                 self.meta[s] = dict(u)
-        self._daily_full = {s: daily[s] for s in list(self.meta) + [NIFTY, BANKNIFTY] if s in daily}
-        self._daily_dates = {s: [_ist_date(c.time) for c in cs] for s, cs in self._daily_full.items()}
+        self._daily_full = {s: daily[s] for s in list(self.meta) + [self._idx, self._idx2] if s in daily}
+        self._daily_dates = {s: [region.daily_date(c.time) for c in cs] for s, cs in self._daily_full.items()}
         self._intra: Dict[str, Dict[date, Dict[int, Candle]]] = defaultdict(lambda: defaultdict(dict))
         for s, cs in intra.items():
             for c in cs:
-                self._intra[s][_ist_date(c.time)][c.time] = c
+                self._intra[s][region.market_date(c.time)][c.time] = c
 
         self.adjustments: Dict[str, str] = {}
         for sym in list(self.meta):
             self._reconcile(sym)
 
-        today = datetime.now(IST).date()
-        self.sessions: List[date] = sorted(d for d, bars in self._intra[NIFTY].items()
+        today = datetime.now(region.tz).date()
+        self.sessions: List[date] = sorted(d for d, bars in self._intra[self._idx].items()
                                            if len(bars) >= MIN_SESSION_BARS and d < today)
         if not self.sessions:
             raise RuntimeError("No complete intraday sessions available for replay.")
@@ -90,6 +117,18 @@ class ReplayMarket:
         self._load_session()
         if prefetch_fundamentals:
             threading.Thread(target=self._prefetch_fundamentals, daemon=True).start()
+
+    # ---------- currency ----------
+    def fx_rate(self, d: date) -> float:
+        """INR per unit of the market currency for session d: the last close BEFORE d (no look-ahead)."""
+        if not self._fx:
+            return 1.0
+        k = bisect.bisect_left(self._fx_dates, d)
+        return self._fx[max(k - 1, 0)][1]
+
+    def _to_inr(self, candles: List[Candle], daily: bool = False) -> List[Candle]:
+        day = self.region.daily_date if daily else self.region.market_date
+        return [_scale(c, self.fx_rate(day(c.time))) for c in candles]
 
     # ---------- data reconciliation ----------
     def _reconcile(self, sym: str):
@@ -128,18 +167,18 @@ class ReplayMarket:
         self.session_date = d
         self.day_number += 1
         self.bar = -1
-        self.timeline = sorted(self._intra[NIFTY][d])
+        self.timeline = sorted(self._intra[self._idx][d])
         self.square_off_bar = next((i for i, t in enumerate(self.timeline)
-                                    if datetime.fromtimestamp(t, IST).time() >= dtime(15, 15)), len(self.timeline) - 3)
+                                    if datetime.fromtimestamp(t, self.region.tz).time() >= self.region.square_off), len(self.timeline) - 3)
         self.daily = {}
-        for s in list(self.meta) + [NIFTY, BANKNIFTY]:
+        for s in list(self.meta) + [self._idx, self._idx2]:
             if s in self._daily_full:
                 k = bisect.bisect_left(self._daily_dates[s], d)
                 self.daily[s] = self._daily_full[s][:k]
         self.session: Dict[str, List[Candle]] = {s: [] for s in self.meta}
         self.index_session: List[Candle] = []
         self.bank_session: List[Candle] = []
-        self.index_daily = self.daily.get(NIFTY, [])
+        self.index_daily = self.daily.get(self._idx, [])
 
     def reset(self, start_index: int = 0, end_index: Optional[int] = None):
         """Rewind to session `start_index` and stop after `end_index` (inclusive). Used by backtests."""
@@ -169,8 +208,8 @@ class ReplayMarket:
             c = self._intra[s][d].get(ts)
             if c:
                 self.session[s].append(c)
-        self.index_session.append(self._intra[NIFTY][d][ts])
-        bc = self._intra[BANKNIFTY][d].get(ts) if BANKNIFTY in self._intra else None
+        self.index_session.append(self._intra[self._idx][d][ts])
+        bc = self._intra[self._idx2][d].get(ts) if self._idx2 in self._intra else None
         if bc:
             self.bank_session.append(bc)
         return True
@@ -182,8 +221,8 @@ class ReplayMarket:
     @property
     def sim_time(self) -> datetime:
         if self.bar < 0:
-            return datetime.combine(self.session_date, dtime(9, 15), IST)
-        return datetime.fromtimestamp(self.timeline[self.bar] + 300, IST)
+            return datetime.combine(self.session_date, self.region.open_time, self.region.tz)
+        return datetime.fromtimestamp(self.timeline[self.bar] + 300, self.region.tz)
 
     # ---------- prices ----------
     def ltp(self, sym: str) -> float:
@@ -202,7 +241,7 @@ class ReplayMarket:
         return (self.index_session[-1].close / self.index_daily[-1].close - 1) * 100
 
     def banknifty(self) -> Optional[Dict]:
-        bd = self.daily.get(BANKNIFTY)
+        bd = self.daily.get(self._idx2)
         if not bd:
             return None
         ltp = self.bank_session[-1].close if self.bank_session else bd[-1].close
@@ -235,9 +274,19 @@ class ReplayMarket:
     def _prefetch_fundamentals(self):
         for s in list(self.meta):
             if s not in self._fund:
-                f = yahoo.fetch_fundamentals(s)
+                f = yahoo.fetch_fundamentals(s, region=self.region)
+                if self._fx:
+                    f = self._fund_to_inr(f)
                 with self._fund_lock:
                     self._fund[s] = f
+
+    def _fund_to_inr(self, f: Dict) -> Dict:
+        r = self._fx[-1][1]
+        cv = lambda v: round(v * r, 1) if isinstance(v, (int, float)) else v
+        return {**f, "market_cap_cr": cv(f.get("market_cap_cr")),
+                "quarters": [{**q, "revenue_cr": cv(q.get("revenue_cr")), "net_profit_cr": cv(q.get("net_profit_cr"))}
+                             for q in f.get("quarters") or []],
+                "currency_note": f"Converted from {self.region.currency} at ₹{r:.2f} per {self.region.currency}"}
 
     def fundamentals(self, sym: str) -> Dict:
         with self._fund_lock:
@@ -249,11 +298,20 @@ class ReplayMarket:
         return f
 
     def info(self) -> Dict:
+        notes = (["Prices are real historical NSE data (Yahoo Finance) replayed bar by bar."] if self.region is NSE else
+                 [f"Prices are real historical {self.region.name} data (Yahoo Finance) replayed bar by bar, "
+                  f"converted to rupees at the previous day's {self.region.currency}/INR rate "
+                  f"(now ₹{self.fx_rate(self.session_date):.2f}).",
+                  "No short selling: US stocks bought from India through an overseas (LRS) account sit in a cash account.",
+                  "Trading costs are an assumed low-cost platform (0.05% per order + GST, SEC fee). Check your platform's rates."])
         return {"kind": self.kind, "label": self.label, "source": self.source, "is_real": True, "is_live": False,
+                "market": self.region.code, "market_name": self.region.name, "currency": self.region.currency,
+                "fx_rate": round(self.fx_rate(self.session_date), 4) if self._fx else None,
+                "index_name": self.index_name, "data_ready_note": self.region.data_ready_note,
                 "symbols": len(self.meta), "skipped_symbols": self.load_issues, "adjustments": self.adjustments,
                 "sessions_total": len(self.sessions), "session_index": self.si + 1,
                 "first_session": str(self.sessions[0]), "last_session": str(self.sessions[-1]),
                 "finished": self.finished, "fundamentals_loaded": len(self._fund),
-                "notes": ["Prices are real historical NSE data (Yahoo Finance) replayed bar by bar.",
+                "notes": notes + [
                           "Fundamentals are the latest available, not as of the replayed date.",
                           "Replay is not live trading; Yahoo data is unofficial and can contain errors."]}

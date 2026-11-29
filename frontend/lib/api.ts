@@ -53,6 +53,10 @@ const inr = new Intl.NumberFormat("en-IN", { maximumFractionDigits: 2, minimumFr
 export const money = (v: number | null | undefined) => (v == null ? "—" : `₹${inr.format(v)}`);
 export const signed = (v: number | null | undefined) =>
   v == null ? "—" : `${v > 0 ? "+" : v < 0 ? "−" : ""}₹${inr.format(Math.abs(v))}`;
+/** Share quantity: whole shares as-is ("12"), fractional US shares to 4 places ("0.6214"). */
+export const qty = (q: number | null | undefined) =>
+  q == null ? "—" : Number.isInteger(q) ? String(q) : q.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+
 export const pct = (v: number | null | undefined) => (v == null ? "—" : `${v > 0 ? "+" : ""}${v.toFixed(2)}%`);
 export const tone = (v: number | null | undefined) => (v == null || v === 0 ? "text-slate-300" : v > 0 ? "text-gain" : "text-loss");
 
@@ -66,7 +70,8 @@ export type Summary = {
   signal_source: { type: "rule" | "ml"; name: string; model_id?: string; validated?: boolean };
   live: { enabled: boolean; alerts?: { at: string; level: string; text: string }[]; reconcile_ok?: boolean };
   market: { sim_time: string; session_date: string; bar: number; nifty: number; nifty_change_pct: number;
-            banknifty: { ltp: number; change_pct: number } | null; label: string; kind: "demo" | "replay";
+            banknifty: { ltp: number; change_pct: number } | null; label: string; kind: "demo" | "replay" | "replay_us";
+            market?: "NSE" | "US"; index_name?: string; index2_name?: string; tz?: string; tz_label?: string; fx_rate?: number | null;
             is_real: boolean; finished: boolean; ok: boolean; reason: string; source: string; is_live: boolean };
   paper_gate: { passed: boolean; checks: Record<string, boolean>; days: number; trades: number; net_pnl: number; max_drawdown: number };
 };

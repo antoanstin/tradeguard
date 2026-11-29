@@ -26,7 +26,7 @@ const FIELDS: { key: keyof Cfg; label: string; help: string; step?: number; unit
   { key: "max_trades_per_day", label: "Max trades per day", help: "More trades mean more charges and more mistakes.", step: 1 },
   { key: "min_risk_reward", label: "Minimum reward : risk", help: "Skip trades whose target isn't at least this many times the stop distance.", step: 0.1 },
   { key: "max_atr_pct", label: "Skip stocks with daily ATR above (%)", help: "Volatility filter.", step: 0.1, unit: "%" },
-  { key: "max_index_move_pct", label: "Pause if NIFTY moves more than (%)", help: "Market-wide volatility protection.", step: 0.1, unit: "%" },
+  { key: "max_index_move_pct", label: "Pause if the index moves more than (%)", help: "Market-wide volatility protection: NIFTY 50 for Indian stocks, S&P 500 for US stocks.", step: 0.1, unit: "%" },
 ];
 
 export default function Setup() {

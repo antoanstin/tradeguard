@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { money, post, signed, tone, usePoll, type Order, type Position, type Signal, type Summary } from "@/lib/api";
+import { money, post, qty, signed, tone, usePoll, type Order, type Position, type Signal, type Summary } from "@/lib/api";
 import { Empty, SideBadge, SignalCard } from "@/components/ui";
 
 const TABS = ["Proposals", "Positions", "Orders", "Trade history", "Audit log"] as const;
@@ -72,7 +72,7 @@ export default function Trading() {
               <tbody>{pos.map((p) => {
                 const toStop = ((p.ltp - p.stop_loss) / p.ltp) * 100 * (p.side === "BUY" ? 1 : -1);
                 return (
-                  <tr key={p.id}><td className="font-medium">{p.symbol}</td><td><SideBadge side={p.side} /></td><td className="num">{p.quantity}</td>
+                  <tr key={p.id}><td className="font-medium">{p.symbol}</td><td><SideBadge side={p.side} /></td><td className="num">{qty(p.quantity)}</td>
                     <td className="num">{p.avg_price.toFixed(2)}</td><td className="num">{p.ltp.toFixed(2)}</td>
                     <td className="num text-loss">{p.stop_loss.toFixed(2)}</td><td className="num text-gain">{p.target.toFixed(2)}</td>
                     <td className="num text-muted">{toStop.toFixed(2)}%</td>
@@ -82,7 +82,7 @@ export default function Trading() {
               })}</tbody>
             </table>
           ) : <Empty>No open positions.</Empty>}
-          <p className="text-xs text-muted mt-2">All intraday positions are squared off automatically at 15:15 IST.</p>
+          <p className="text-xs text-muted mt-2">All intraday positions are squared off automatically before the close (15:15 IST for NSE, 15:45 ET for US stocks).</p>
         </div>
       )}
 
@@ -93,7 +93,7 @@ export default function Trading() {
               <thead><tr><th>Time</th><th>Stock</th><th>Side</th><th>Type</th><th>Qty</th><th>Filled</th><th>Avg price</th><th>Status</th><th>Note</th></tr></thead>
               <tbody>{orders.map((o) => (
                 <tr key={o.id}><td className="text-muted">{new Date(o.created_at).toLocaleTimeString("en-IN")}</td><td>{o.symbol}</td><td><SideBadge side={o.side} /></td>
-                  <td>{o.order_type}</td><td className="num">{o.quantity}</td><td className="num">{o.filled_qty}</td><td className="num">{o.avg_fill_price?.toFixed(2) ?? "—"}</td>
+                  <td>{o.order_type}</td><td className="num">{qty(o.quantity)}</td><td className="num">{qty(o.filled_qty)}</td><td className="num">{o.avg_fill_price?.toFixed(2) ?? "—"}</td>
                   <td className={o.status === "filled" ? "text-gain" : o.status === "failed" || o.status === "rejected" ? "text-loss" : "text-warn"}>{o.status}</td>
                   <td className="text-muted">{o.message}</td></tr>
               ))}</tbody>
@@ -109,7 +109,7 @@ export default function Trading() {
               <thead><tr><th>Closed (sim)</th><th>Stock</th><th>Side</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Gross</th><th>Charges</th><th>Net</th><th>Exit reason</th></tr></thead>
               <tbody>{trades.map((t) => (
                 <tr key={t.id}><td className="text-muted">{new Date(t.closed_at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "short", timeStyle: "short" })}</td>
-                  <td>{t.symbol}</td><td><SideBadge side={t.side} /></td><td className="num">{t.quantity}</td>
+                  <td>{t.symbol}</td><td><SideBadge side={t.side} /></td><td className="num">{qty(t.quantity)}</td>
                   <td className="num">{t.entry_price.toFixed(2)}</td><td className="num">{t.exit_price.toFixed(2)}</td>
                   <td className={`num ${tone(t.gross_pnl)}`}>{signed(t.gross_pnl)}</td><td className="num text-muted">{money(t.charges.total)}</td>
                   <td className={`num font-medium ${tone(t.net_pnl)}`}>{signed(t.net_pnl)}</td><td>{t.exit_reason.replace("_", " ")}</td></tr>

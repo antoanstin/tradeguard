@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { money, signed, tone, usePoll, type Position, type Signal, type Summary } from "@/lib/api";
+import { money, qty, signed, tone, usePoll, type Position, type Signal, type Summary } from "@/lib/api";
 import { Empty, SideBadge, SignalCard, Stat } from "@/components/ui";
 import MarketOverview from "@/components/MarketOverview";
 
@@ -62,7 +62,7 @@ export default function Dashboard() {
                 <thead><tr><th>Stock</th><th>Side</th><th>Qty</th><th>Avg</th><th>LTP</th><th>Stop</th><th>Target</th><th>P&L</th></tr></thead>
                 <tbody>{pos.map((p) => (
                   <tr key={p.id}><td className="font-medium">{p.symbol}</td><td><SideBadge side={p.side} /></td>
-                    <td className="num">{p.quantity}</td><td className="num">{p.avg_price.toFixed(2)}</td><td className="num">{p.ltp.toFixed(2)}</td>
+                    <td className="num">{qty(p.quantity)}</td><td className="num">{p.avg_price.toFixed(2)}</td><td className="num">{p.ltp.toFixed(2)}</td>
                     <td className="num text-loss">{p.stop_loss.toFixed(2)}</td><td className="num text-gain">{p.target.toFixed(2)}</td>
                     <td className={`num ${tone(p.unrealized_pnl)}`}>{signed(p.unrealized_pnl)}</td></tr>
                 ))}</tbody>

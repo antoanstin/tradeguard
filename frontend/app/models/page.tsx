@@ -5,7 +5,7 @@ import { Empty } from "@/components/ui";
 import EquityChart from "@/components/EquityChart";
 
 type Job = { id: string; status: string; progress: number; message: string; result_id: string | null; error: string | null };
-type ModelRow = { id: string; created_at: number; kind: string; kind_label: string; validated: boolean; oos_net_pnl: number; brier_skill: number };
+type ModelRow = { id: string; created_at: number; kind: string; kind_label: string; market?: string; validated: boolean; oos_net_pnl: number; brier_skill: number };
 
 const KINDS = [
   { k: "logreg", l: "Logistic regression", d: "Linear baseline; hard to overfit" },
@@ -100,7 +100,7 @@ export default function Models() {
           <select className="input w-auto ml-auto" value={sel ?? ""} onChange={(e) => setSel(e.target.value)}>
             {list.models.map((m) => (
               <option key={m.id} value={m.id}>
-                {new Date(m.created_at * 1000).toLocaleString("en-IN")} · {m.kind_label} · {m.validated ? "VALIDATED" : "not validated"}{m.id === active ? " · active" : ""}
+                {new Date(m.created_at * 1000).toLocaleString("en-IN")} · {m.market === "US" ? "US stocks" : "NSE"} · {m.kind_label} · {m.validated ? "VALIDATED" : "not validated"}{m.id === active ? " · active" : ""}
               </option>
             ))}
           </select>

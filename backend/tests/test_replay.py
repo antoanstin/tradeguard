@@ -23,7 +23,7 @@ def _days(n, end=date(2026, 11, 27)):
     return sorted(out)
 
 
-def _fake_fetch(symbols, kind, refresh=False):
+def _fake_fetch(symbols, kind, refresh=False, region=None):
     days = _days(300)
     out = {}
     for k, s in enumerate(symbols):
@@ -50,7 +50,7 @@ def _fake_fetch(symbols, kind, refresh=False):
 @pytest.fixture
 def market(monkeypatch):
     monkeypatch.setattr(yahoo, "fetch_candles", _fake_fetch)
-    monkeypatch.setattr(yahoo, "fetch_fundamentals", lambda s, refresh=False: {
+    monkeypatch.setattr(yahoo, "fetch_fundamentals", lambda s, refresh=False, region=None: {
         "is_demo": False, "available": True, "quarters": [], "revenue_growth_yoy_pct": 12.0,
         "profit_growth_yoy_pct": 10.0, "debt_to_equity": 3.0, "eps": 10.0, "pe_ratio": 20.0,
         "operating_cash_flow_positive": True})
@@ -114,8 +114,8 @@ def test_quality_flags_bad_data():
 
 
 def test_unadjusted_split_in_intraday_is_reconciled(monkeypatch):
-    def fetch(symbols, kind, refresh=False):
-        out = _fake_fetch(symbols, kind, refresh)
+    def fetch(symbols, kind, refresh=False, region=None):
+        out = _fake_fetch(symbols, kind, refresh, region)
         if kind == "intraday":  # AAA intraday not split-adjusted: 2x the daily scale
             out["AAA"] = [Candle(time=c.time, open=c.open * 2, high=c.high * 2, low=c.low * 2, close=c.close * 2,
                                  volume=c.volume) for c in out["AAA"]]

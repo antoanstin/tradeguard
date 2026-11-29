@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
-import { api, money, post, signed, tone, usePoll } from "@/lib/api";
+import { api, money, post, qty, signed, tone, usePoll } from "@/lib/api";
 import { Empty, PnlBars, SideBadge, Stat } from "@/components/ui";
 import EquityChart from "@/components/EquityChart";
 import LabView, { useAsPaperStrategy } from "@/components/StrategyLab";
@@ -233,7 +233,7 @@ function ResultView({ r }: { r: any }) {
         <table className="tbl">
           <thead><tr><th>Date</th><th>Stock</th><th>Side</th><th className="text-right">Qty</th><th className="text-right">Entry</th><th className="text-right">Exit</th><th className="text-right">Charges</th><th className="text-right">Net</th><th>Exit</th></tr></thead>
           <tbody>{r.trades.slice(-200).reverse().map((t: any, i: number) => (
-            <tr key={i}><td className="text-muted">{t.date}</td><td>{t.symbol}</td><td><SideBadge side={t.side} /></td><td className="num text-right">{t.qty}</td>
+            <tr key={i}><td className="text-muted">{t.date}</td><td>{t.symbol}</td><td><SideBadge side={t.side} /></td><td className="num text-right">{qty(t.qty)}</td>
               <td className="num text-right">{t.entry.toFixed(2)}</td><td className="num text-right">{t.exit.toFixed(2)}</td>
               <td className="num text-right text-muted">{money(t.charges)}</td><td className={`num text-right ${tone(t.net)}`}>{signed(t.net)}</td><td>{t.exit_reason.replace("_", " ")}</td></tr>
           ))}</tbody>

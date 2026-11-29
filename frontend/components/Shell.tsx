@@ -114,19 +114,25 @@ function Badges({ s }: { s: Summary | null | undefined }) {
       <span className="shrink-0"><DatabaseBadge /></span>
       {s && (
         <Link href="/setup#data" className={`shrink-0 rounded-full text-xs font-semibold px-2.5 py-1 ${s.market.is_real ? "bg-gain/15 text-gain" : "bg-warn/15 text-warn"}`}
-          title={s.market.is_real ? "Real historical NSE prices replayed bar by bar (not live)" : "Prices are simulated. Not real market data."}>
+          title={s.market.is_real ? `Real historical ${s.market.market === "US" ? "US" : "NSE"} prices replayed bar by bar (not live)` : "Prices are simulated. Not real market data."}>
           {s.market.label}
         </Link>
       )}
       {s && (
         <span className="shrink-0 text-xs text-muted">
-          NIFTY <span className="num text-slate-200">{s.market.nifty.toFixed(2)}</span>{" "}
+          {shortIndex(s.market.index_name ?? "NIFTY 50")} <span className="num text-slate-200">{s.market.nifty.toFixed(2)}</span>{" "}
           <span className={`num ${tone(s.market.nifty_change_pct)}`}>{pct(s.market.nifty_change_pct)}</span>
-          {s.market.banknifty && <>{" · "}BANK NIFTY <span className="num text-slate-200">{s.market.banknifty.ltp.toFixed(2)}</span>{" "}
+          {s.market.banknifty && <>{" · "}{shortIndex(s.market.index2_name ?? "NIFTY BANK")} <span className="num text-slate-200">{s.market.banknifty.ltp.toFixed(2)}</span>{" "}
             <span className={`num ${tone(s.market.banknifty.change_pct)}`}>{pct(s.market.banknifty.change_pct)}</span></>}
-          {" · "}{new Date(s.market.sim_time).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} IST {s.market.is_real ? "(replay)" : "(sim)"}
+          {s.market.fx_rate ? <>{" · "}$1 = ₹<span className="num text-slate-200">{s.market.fx_rate.toFixed(2)}</span></> : null}
+          {" · "}{new Date(s.market.sim_time).toLocaleString("en-IN", { timeZone: s.market.tz ?? "Asia/Kolkata", dateStyle: "medium", timeStyle: "short" })} {s.market.tz_label ?? "IST"} {s.market.is_real ? "(replay)" : "(sim)"}
         </span>
       )}
     </>
   );
+}
+
+/** Header-sized index names: "NIFTY 50" -> "NIFTY", "NIFTY BANK" -> "BANK NIFTY"; others unchanged. */
+function shortIndex(name: string) {
+  return name === "NIFTY 50" ? "NIFTY" : name === "NIFTY BANK" ? "BANK NIFTY" : name;
 }

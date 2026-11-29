@@ -11,10 +11,12 @@ import os
 import pickle
 import time
 import uuid
+from collections import Counter
 from typing import Callable, Dict, List, Optional
 
 import numpy as np
 
+from ..core.analysis import analyze
 from ..backtest import compute_metrics, equity_curve, run_range, validate
 from ..core.strategy import StrategyParams
 from ..data.yahoo import CACHE_DIR
@@ -36,6 +38,7 @@ def evaluate_and_train(market, cfg: TradingConfig, params: StrategyParams, kinds
     if min_train + test > n:
         raise ValueError(f"Need at least {min_train + test} sessions; only {n} available")
     prog = progress or (lambda f, m: None)
+    check_eligibility(market, params, cfg.max_atr_pct)
     df = build_dataset(market, params, step, progress=lambda f, m: prog(0.35 * f, m))
     if df.empty:
         raise ValueError("No training samples were produced")
@@ -100,6 +103,7 @@ def evaluate_and_train(market, cfg: TradingConfig, params: StrategyParams, kinds
     mid = uuid.uuid4().hex[:10]
     meta = {
         "id": mid, "created_at": time.time(), "kind": best, "kind_label": KIND_LABELS[best],
+        "market": getattr(getattr(market, "region", None), "code", "NSE"),
         "validated": bool(results[best]["verdict"]["passed"]),
         "xgboost_available": HAS_XGB, "feature_version": FEATURE_VERSION, "features": FEATURES,
         "label": {"stop_atr_mult": params.stop_atr_mult, "target_r_mult": params.target_r_mult,
@@ -116,6 +120,24 @@ def evaluate_and_train(market, cfg: TradingConfig, params: StrategyParams, kinds
     save_model(final, meta)
     prog(1.0, "Done")
     return meta
+
+
+def check_eligibility(market, params: StrategyParams, max_atr_pct: float) -> None:
+    """Fail fast if no stock can be traded (e.g. fundamentals failed to load). Otherwise training
+    produces no samples or a model that never trades, which looks like a result but is not one."""
+    last = len(market.sessions) - 1
+    market.reset(last, last)
+    while market.bar + 1 < params.min_bars and market.advance():
+        pass
+    reasons: Counter = Counter()
+    for sym in market.meta:
+        a = analyze(market, sym, max_atr_pct)
+        if a["eligible"]:
+            return
+        reasons.update(r.split(" (")[0] for r in a["ineligible_reasons"])
+    why = ", ".join(f"{r} ({c})" for r, c in reasons.most_common(3)) or "no stocks loaded"
+    raise ValueError(f"No stock is eligible to trade on {market.sessions[-1]}, so there is nothing to learn from: "
+                     f"{why}. Fix the data (e.g. reload fundamentals) before training.")
 
 
 def _global_importance(model: MLModel, df, sample: int = 150) -> List[Dict]:
@@ -160,6 +182,7 @@ def list_models() -> List[Dict]:
                 continue
             r = m["results"][m["kind"]]
             out.append({"id": m["id"], "created_at": m["created_at"], "kind": m["kind"], "kind_label": m["kind_label"],
+                        "market": m.get("market", "NSE"),
                         "validated": m["validated"], "data_range": m["data_range"],
                         "oos_net_pnl": r["trading"]["net_pnl"], "brier_skill": r["brier_skill_avg"]})
     return sorted(out, key=lambda x: -x["created_at"])

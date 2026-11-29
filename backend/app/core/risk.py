@@ -31,7 +31,7 @@ class RiskState:
 @dataclass
 class RiskDecision:
     allowed: bool
-    quantity: int
+    quantity: float  # int for whole-share markets
     reasons: List[str]
 
     @property
@@ -43,16 +43,23 @@ def remaining_loss_budget(cfg: TradingConfig, st: RiskState) -> float:
     return max(0.0, cfg.max_daily_loss + min(st.realized_pnl_today, 0.0))
 
 
-def position_size(cfg: TradingConfig, st: RiskState, entry: float, stop: float) -> int:
+def floor_qty(x: float, step: float = 1) -> float:
+    """Round a quantity DOWN to the market's share step (1 = whole shares, 0.0001 = fractional)."""
+    if step >= 1:
+        return math.floor(x)
+    n = math.floor(x / step + 1e-9)  # tolerance: 0.3/0.0001 must not become 2999
+    return round(n * step, 6)
+
+
+def position_size(cfg: TradingConfig, st: RiskState, entry: float, stop: float, qty_step: float = 1):
     per_share_risk = abs(entry - stop) * (1 + SLIPPAGE_BUFFER)
     if per_share_risk <= 0 or entry <= 0:
         return 0
     risk_budget = min(cfg.max_loss_per_trade, remaining_loss_budget(cfg, st))
-    by_risk = math.floor(risk_budget / per_share_risk)
-    by_capital = math.floor(cfg.capital * cfg.capital_per_trade_pct / 100 / entry)
     exposure_left = cfg.capital * cfg.max_exposure_pct / 100 - st.open_exposure
-    by_exposure = math.floor(max(exposure_left, 0) / entry)
-    return max(0, min(by_risk, by_capital, by_exposure))
+    raw = min(risk_budget / per_share_risk, cfg.capital * cfg.capital_per_trade_pct / 100 / entry,
+              max(exposure_left, 0) / entry)
+    return max(0, floor_qty(raw, qty_step))
 
 
 def update_suspension(cfg: TradingConfig, st: RiskState) -> None:
@@ -64,7 +71,8 @@ def update_suspension(cfg: TradingConfig, st: RiskState) -> None:
 def check_entry(cfg: TradingConfig, st: RiskState, *, symbol: str, side: Side, entry: float,
                 stop: Optional[float], target: Optional[float], idempotency_key: str,
                 data_ok: bool, data_reason: str = "", market_ok: bool = True,
-                market_reason: str = "", requested_qty: Optional[int] = None) -> RiskDecision:
+                market_reason: str = "", requested_qty: Optional[float] = None, qty_step: float = 1,
+                min_order_value: float = 0) -> RiskDecision:
     reasons: List[str] = []
 
     if st.kill_switch:
@@ -100,10 +108,12 @@ def check_entry(cfg: TradingConfig, st: RiskState, *, symbol: str, side: Side, e
 
     qty = 0
     if not reasons:
-        qty = position_size(cfg, st, entry, stop)  # type: ignore[arg-type]
+        qty = position_size(cfg, st, entry, stop, qty_step)  # type: ignore[arg-type]
         if requested_qty is not None:
             qty = min(qty, requested_qty)  # caller can ask for less, never more
-        if qty < 1:
+        if qty < qty_step:
             reasons.append("Position size is zero within risk/capital limits")
+        elif qty * entry < min_order_value:
+            reasons.append(f"Order value below the platform minimum (Rs {min_order_value:,.0f})")
 
     return RiskDecision(allowed=not reasons, quantity=qty if not reasons else 0, reasons=reasons or ["OK"])

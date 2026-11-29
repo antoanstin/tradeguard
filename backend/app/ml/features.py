@@ -34,8 +34,8 @@ FEATURE_LABELS = {
     "dist_high_atr": "Distance below day high", "dist_low_atr": "Distance above day low", "d_ret_1": "Yesterday's return",
     "d_ret_5": "1-week return", "d_ret_21": "1-month return", "d_sma50_dist": "Distance from 50-day avg",
     "d_sma200_dist": "Distance from 200-day avg", "d_rsi": "Daily RSI", "d_ann_vol": "Annual volatility",
-    "d_drawdown": "Below 52-week high", "log_traded_value": "Liquidity", "nifty_ret_day": "NIFTY today",
-    "nifty_ret_3": "NIFTY last 15 min", "bank_ret_day": "BANK NIFTY today", "rel_strength": "Strength vs NIFTY",
+    "d_drawdown": "Below 52-week high", "log_traded_value": "Liquidity", "nifty_ret_day": "Index today (NIFTY / S&P 500)",
+    "nifty_ret_3": "Index last 15 min", "bank_ret_day": "2nd index today (BANK NIFTY / NASDAQ 100)", "rel_strength": "Strength vs index",
 }
 
 

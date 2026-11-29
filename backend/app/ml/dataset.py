@@ -13,9 +13,10 @@ from .features import COST_PCT, FEATURE_VERSION, features_at, triple_barrier
 ML_DIR = os.path.join(CACHE_DIR, "ml")
 
 
-def _cache_path(day, p: StrategyParams, step: int) -> str:
+def _cache_path(day, p: StrategyParams, step: int, market_code: str = "NSE") -> str:
     os.makedirs(ML_DIR, exist_ok=True)
-    return os.path.join(ML_DIR, f"ds_v{FEATURE_VERSION}_k{p.stop_atr_mult}_r{p.target_r_mult}_s{step}_"
+    prefix = "" if market_code == "NSE" else f"{market_code}_"  # NSE keeps its existing cache files
+    return os.path.join(ML_DIR, f"{prefix}ds_v{FEATURE_VERSION}_k{p.stop_atr_mult}_r{p.target_r_mult}_s{step}_"
                                 f"b{p.min_bars}-{p.last_entry_bar}_{day}.pkl")
 
 
@@ -56,7 +57,7 @@ def build_dataset(market, p: StrategyParams, step: int = 2, indices: Optional[Li
     frames = []
     for k, si in enumerate(indices):
         day = market.sessions[si]
-        path = _cache_path(day, p, step)
+        path = _cache_path(day, p, step, getattr(getattr(market, "region", None), "code", "NSE"))
         rows = None
         if os.path.exists(path):
             try:

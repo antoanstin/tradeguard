@@ -1,6 +1,6 @@
 from datetime import datetime
 from enum import Enum
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Union
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -14,6 +14,11 @@ class Mode(str, Enum):
 class Side(str, Enum):
     BUY = "BUY"
     SELL = "SELL"
+
+
+# Share quantity: whole shares on NSE (int), fractional on US stocks (float, e.g. 0.6214).
+# Union keeps an int an int, so whole-share quantities still serialize as 2, not 2.0.
+Qty = Union[int, float]
 
 
 class TradingConfig(BaseModel):
@@ -69,7 +74,7 @@ class Signal(BaseModel):
     entry: float
     stop_loss: float
     target: float
-    quantity: int
+    quantity: Qty
     risk_amount: float
     reward_amount: float
     risk_reward: float
@@ -96,11 +101,11 @@ class Order(BaseModel):
     signal_id: Optional[str]
     symbol: str
     side: Side
-    quantity: int
+    quantity: Qty
     order_type: str
     price: Optional[float]
     status: str
-    filled_qty: int = 0
+    filled_qty: Qty = 0
     avg_fill_price: Optional[float] = None
     message: Optional[str] = None
     mode: Mode
@@ -111,7 +116,7 @@ class Position(BaseModel):
     id: str
     symbol: str
     side: Side
-    quantity: int
+    quantity: Qty
     avg_price: float
     stop_loss: float
     target: float
@@ -131,7 +136,7 @@ class Trade(BaseModel):
     id: str
     symbol: str
     side: Side
-    quantity: int
+    quantity: Qty
     entry_price: float
     exit_price: float
     gross_pnl: float

@@ -71,12 +71,13 @@ def restore_engine(engine, store: SupabaseStore) -> Dict:
     orders = store.select("paper_orders", {"run_id": f"eq.{rid}", "order": "created_at.desc"}, limit=200)
     audit = store.select("audit_log", {"run_id": f"eq.{rid}", "order": "id.desc"}, limit=300)
 
-    if run["data_source"] == "replay":
+    from .data.regions import BY_KIND
+    if run["data_source"] in BY_KIND:  # "replay" (NSE) or "replay_us"
         try:
             from .data.replay import ReplayMarket
             last = date.fromisoformat(run["last_session"]) if run.get("last_session") else None
             start = (last + timedelta(days=1)).isoformat() if last else None
-            market = ReplayMarket(start_date=start)
+            market = ReplayMarket(start_date=start, region=BY_KIND[run["data_source"]])
             if last and last >= market.sessions[-1]:
                 market.finished = True  # nothing new to replay until more data is archived
             engine._reset_state(market)
@@ -107,7 +108,8 @@ def restore_engine(engine, store: SupabaseStore) -> Dict:
             from .ml.pipeline import load_meta, load_model
             from .ml.signals import MLSignaler
             model, meta = load_model(sig["model_id"]), load_meta(sig["model_id"])
-            if model and meta:
+            market_code = getattr(getattr(engine.market, "region", None), "code", "NSE")
+            if model and meta and meta.get("market", "NSE") == market_code:
                 engine.signal_model = MLSignaler(model, sig.get("min_ev_R", 0.1), meta["id"], meta["validated"])
                 report["model"] = meta["id"]
         except Exception as e:

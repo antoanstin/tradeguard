@@ -15,7 +15,7 @@ from .brokers.paper import PaperBroker
 from .core import risk as rm
 from .core import strategy
 from .core.analysis import analyze
-from .core.charges import round_trip_charges
+from .core.charges import DEFAULT_RATES, round_trip_charges
 from .data.demo import DemoMarket
 from .models import AuditEntry, Mode, Order, Position, Side, Signal, Trade, TradingConfig
 
@@ -24,6 +24,17 @@ SIGNAL_TTL_BARS = 3
 MAX_ENTRY_DRIFT_PCT = 0.3  # reject approval if price moved this much from proposed entry
 
 PAPER_GATE = {"min_days": 60, "min_trades": 100}
+
+
+def market_labels(market) -> Dict:
+    """Which market is loaded, for the UI (NSE unless the market says otherwise)."""
+    region = getattr(market, "region", None)
+    return {"market": region.code if region else "NSE",
+            "index_name": getattr(market, "index_name", "NIFTY 50"),
+            "index2_name": getattr(market, "index2_name", "NIFTY BANK"),
+            "tz": region.tz_name if region else "Asia/Kolkata",
+            "tz_label": region.tz_label if region else "IST",
+            "fx_rate": round(market.fx_rate(market.session_date), 2) if region and region.fx_ticker else None}
 
 
 def _now():
@@ -196,7 +207,7 @@ class Engine:
             return
         idx = self.market.index_change_pct()
         if abs(idx) > cfg.max_index_move_pct:
-            self.status_message = f"Not trading: NIFTY moved {idx:+.2f}% today (volatility protection)."
+            self.status_message = f"Not trading: {getattr(self.market, 'index_name', 'NIFTY')} moved {idx:+.2f}% today (volatility protection)."
             return
         found = 0
         if self.signal_model is not None:
@@ -248,11 +259,20 @@ class Engine:
         self.status_message = (f"{len(pending)} trade proposal(s) awaiting your review." if pending
                                else NO_TRADE_MSG)
 
+    def _qty_rules(self) -> Dict:
+        """Whole shares unless the market allows fractions (US stocks)."""
+        return {"qty_step": getattr(self.market, "qty_step", 1), "min_order_value": getattr(self.market, "min_order_value", 0)}
+
+    def _charge_rates(self):
+        return getattr(self.market, "charge_rates", DEFAULT_RATES)
+
     def _make_signal(self, sym: str, setup: Dict) -> Optional[Signal]:
         sid = uuid.uuid4().hex[:10]
+        if setup["side"] == Side.SELL and not getattr(self.market, "allow_shorts", True):
+            return None  # e.g. US stocks via an Indian overseas account: cash account, no short selling
         d = rm.check_entry(self.cfg, self.risk, symbol=sym, side=setup["side"], entry=setup["entry"],
                            stop=setup["stop"], target=setup["target"], idempotency_key=f"sig-{sid}",
-                           data_ok=True)
+                           data_ok=True, **self._qty_rules())
         if not d.allowed:
             self._log("risk_manager", "signal_blocked", {"symbol": sym, "reasons": d.reasons})
             return None
@@ -261,7 +281,7 @@ class Engine:
         reward_amt = abs(setup["target"] - setup["entry"]) * qty
         buy, sell = ((setup["entry"], setup["target"]) if setup["side"] == Side.BUY
                      else (setup["target"], setup["entry"]))
-        charges = round_trip_charges(buy, sell, qty).total
+        charges = round_trip_charges(buy, sell, qty, self._charge_rates()).total
         net_reward = reward_amt - charges
         if net_reward <= risk_amt:  # after charges the trade must still pay more than it risks
             self._log("risk_manager", "signal_blocked", {"symbol": sym, "reasons": ["Charges make reward too small"]})
@@ -287,7 +307,7 @@ class Engine:
                 s.status = "expired"
 
     # ---------------- user actions ----------------
-    def approve(self, sid: str, live_confirmed: bool = False, quantity: Optional[int] = None) -> Signal:
+    def approve(self, sid: str, live_confirmed: bool = False, quantity: Optional[float] = None) -> Signal:
         with self.lock:
             s = self.signals.get(sid)
             if not s:
@@ -372,7 +392,7 @@ class Engine:
         key = f"sig-{s.id}"
         d = rm.check_entry(cfg, self.risk, symbol=s.symbol, side=s.side, entry=ltp, stop=s.stop_loss,
                            target=s.target, idempotency_key=key, data_ok=health["ok"],
-                           data_reason=health["reason"], requested_qty=s.quantity)
+                           data_reason=health["reason"], requested_qty=s.quantity, **self._qty_rules())
         if drift > MAX_ENTRY_DRIFT_PCT:
             d.allowed, d.reasons = False, [f"Price moved {drift:.2f}% since proposal; re-evaluate"]
         if not d.allowed:
@@ -465,7 +485,7 @@ class Engine:
         res_avg = exit_price
         buy, sell = (p.avg_price, res_avg) if p.side == Side.BUY else (res_avg, p.avg_price)
         gross = (sell - buy) * p.quantity
-        ch = round_trip_charges(buy, sell, p.quantity)
+        ch = round_trip_charges(buy, sell, p.quantity, self._charge_rates())
         net = round(gross - ch.total, 2)
         self.trades.append(Trade(id=uuid.uuid4().hex[:10], symbol=p.symbol, side=p.side, quantity=p.quantity,
                                  entry_price=p.avg_price, exit_price=res_avg, gross_pnl=round(gross, 2),
@@ -574,6 +594,7 @@ class Engine:
                     "nifty": round(self.market.index_ltp(), 2),
                     "nifty_change_pct": round(self.market.index_change_pct(), 2),
                     "banknifty": self.market.banknifty(),
+                    **market_labels(self.market),
                     "label": self.market.label,
                     "kind": self.market.kind,
                     "is_real": self.market.is_real,

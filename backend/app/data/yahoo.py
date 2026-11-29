@@ -25,8 +25,15 @@ TTL = {"daily": 12 * 3600, "intraday": 30 * 60, "fund": 7 * 24 * 3600}
 INDEX_TICKERS = {"NIFTY 50": "^NSEI", "NIFTY BANK": "^NSEBANK"}
 
 
-def yahoo_symbol(sym: str) -> str:
+def yahoo_symbol(sym: str, region=None) -> str:
+    if region is not None:
+        return region.yahoo_ticker(sym)
     return sym if sym.startswith("^") else f"{sym}.NS"
+
+
+def _key(sym: str, region=None) -> str:
+    """Cache/archive key. NSE keeps bare symbols (existing caches and archives stay valid)."""
+    return region.cache_key(sym) if region is not None else sym
 
 
 # ---------------- cache ----------------
@@ -72,20 +79,21 @@ def _frame_to_candles(df) -> List[Candle]:
     return out
 
 
-def fetch_candles(symbols: List[str], kind: str, refresh: bool = False) -> Dict[str, List[Candle]]:
-    """kind: 'daily' (2 years, 1d) or 'intraday' (60 days, 5m). Returns {symbol: candles}."""
+def fetch_candles(symbols: List[str], kind: str, refresh: bool = False, region=None) -> Dict[str, List[Candle]]:
+    """kind: 'daily' (2 years, 1d) or 'intraday' (60 days, 5m). Returns {symbol: candles}.
+    region: a data.regions.Region (None = NSE). Prices are returned in the market's own currency."""
     period, interval = ("2y", "1d") if kind == "daily" else ("60d", "5m")
     result: Dict[str, List[Candle]] = {}
     missing = []
     for s in symbols:
-        c = None if refresh else _read(kind, s, TTL[kind])
+        c = None if refresh else _read(kind, _key(s, region), TTL[kind])
         if c:
             result[s] = [Candle(**x) for x in c["candles"]]
         else:
             missing.append(s)
     if missing:
         import yfinance as yf  # imported lazily so the demo works without it
-        tickers = [yahoo_symbol(s) for s in missing]
+        tickers = [yahoo_symbol(s, region) for s in missing]
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             df = yf.download(tickers, period=period, interval=interval, group_by="ticker",
@@ -100,18 +108,18 @@ def fetch_candles(symbols: List[str], kind: str, refresh: bool = False) -> Dict[
             if candles and kind == "intraday":
                 # Yahoo only serves ~60 days of 5-min bars. Merge with what we already archived so
                 # history keeps growing each time data is refreshed (more data -> better backtests).
-                old = _read(kind, s, None)
+                old = _read(kind, _key(s, region), None)
                 if not old:
-                    old = _pull_archive(s)
+                    old = _pull_archive(_key(s, region))
                 if old:
                     merged = {c["time"]: c for c in old["candles"]}
                     merged.update({c.time: c.model_dump() for c in candles})
                     candles = [Candle(**merged[t]) for t in sorted(merged)]
             if candles:
-                _write(kind, s, {"candles": [c.model_dump() for c in candles]})
+                _write(kind, _key(s, region), {"candles": [c.model_dump() for c in candles]})
                 result[s] = candles
             else:
-                stale = _read(kind, s, None)  # fall back to stale cache rather than nothing
+                stale = _read(kind, _key(s, region), None)  # fall back to stale cache rather than nothing
                 if stale:
                     result[s] = [Candle(**x) for x in stale["candles"]]
     return result
@@ -135,8 +143,9 @@ def _num(v) -> Optional[float]:
         return None
 
 
-def fetch_fundamentals(sym: str, refresh: bool = False) -> dict:
-    cached = None if refresh else _read("fund", sym, TTL["fund"])
+def fetch_fundamentals(sym: str, refresh: bool = False, region=None) -> dict:
+    """Amounts ("_cr" fields) are in crore of the market's own currency; the replay converts to INR."""
+    cached = None if refresh else _read("fund", _key(sym, region), TTL["fund"])
     if cached:
         return cached["data"]
     import yfinance as yf
@@ -147,7 +156,7 @@ def fetch_fundamentals(sym: str, refresh: bool = False) -> dict:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            t = yf.Ticker(yahoo_symbol(sym))
+            t = yf.Ticker(yahoo_symbol(sym, region))
             info = t.info or {}
             q = t.quarterly_income_stmt
             bs = t.balance_sheet
@@ -187,12 +196,12 @@ def fetch_fundamentals(sym: str, refresh: bool = False) -> dict:
         out["available"] = any(out[k] is not None for k in ("pe_ratio", "revenue_growth_yoy_pct", "debt_to_equity"))
     except Exception as e:  # network, parsing, rate limit
         log.warning("Fundamentals failed for %s: %s", sym, e)
-        stale = _read("fund", sym, None)
+        stale = _read("fund", _key(sym, region), None)
         if stale:
             return stale["data"]
         out["error"] = str(e)[:200]
         return out
-    _write("fund", sym, {"data": out})
+    _write("fund", _key(sym, region), {"data": out})
     return out
 
 

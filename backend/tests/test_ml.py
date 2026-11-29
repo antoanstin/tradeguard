@@ -104,3 +104,16 @@ def test_engine_uses_ml_signals_through_the_risk_manager(market):
     assert max(d["trades"] for d in e.daily) <= 2       # risk limits still apply
     assert all(s.probability == 0.9 for s in e.signals.values())
     assert any("NOT validated" in r for s in e.signals.values() for r in s.reasons)
+
+
+def test_training_refuses_when_no_stock_is_eligible(market, monkeypatch):
+    from app.core.strategy import DEFAULT_PARAMS
+    from app.data import yahoo
+    from app.data import replay as rp
+    from app.ml import pipeline
+    from tests.test_replay import SYMS
+    pipeline.check_eligibility(market, DEFAULT_PARAMS, CFG.max_atr_pct)  # fundamentals loaded: passes
+    monkeypatch.setattr(yahoo, "fetch_fundamentals", lambda s, refresh=False, region=None: {"available": False})
+    bare = rp.ReplayMarket(universe=SYMS, prefetch_fundamentals=False)  # fundamentals never loaded
+    with pytest.raises(ValueError, match="fundamentals not available"):
+        pipeline.evaluate_and_train(bare, CFG, DEFAULT_PARAMS, ["logreg"], min_train=5, test=3)

@@ -1,6 +1,6 @@
 "use client";
 import { useState } from "react";
-import { api, money, post, signed, tone, type Signal } from "@/lib/api";
+import { api, money, post, qty, signed, tone, type Signal } from "@/lib/api";
 
 export function Stat({ label, value, sub, valueClass = "" }: { label: string; value: React.ReactNode; sub?: React.ReactNode; valueClass?: string }) {
   return (
@@ -83,7 +83,7 @@ export function SignalCard({ s, onDone }: { s: Signal; onDone?: () => void }) {
         <KV k="Entry" v={money(s.entry)} />
         <KV k="Stop-loss" v={money(s.stop_loss)} c="text-loss" />
         <KV k="Target" v={money(s.target)} c="text-gain" />
-        <KV k="Quantity" v={s.quantity} />
+        <KV k="Quantity" v={qty(s.quantity)} />
         <KV k="Planned risk" v={money(s.risk_amount)} c="text-loss" />
         <KV k="Potential reward" v={money(s.reward_amount)} c="text-gain" />
         <KV k="Est. charges" v={money(s.est_charges)} />

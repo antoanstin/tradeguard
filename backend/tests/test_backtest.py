@@ -13,8 +13,8 @@ CFG = TradingConfig(capital=100_000, max_daily_loss=2_000, max_loss_per_trade=50
 
 @pytest.fixture
 def market(monkeypatch):
-    def fetch(symbols, kind, refresh=False):
-        out = _fake_fetch(symbols, kind, refresh)
+    def fetch(symbols, kind, refresh=False, region=None):
+        out = _fake_fetch(symbols, kind, refresh, region)
         if kind == "intraday":  # extend to 12 sessions for walk-forward
             from tests.test_replay import _days, IST, Candle
             from datetime import datetime, time, timedelta
@@ -29,7 +29,7 @@ def market(monkeypatch):
                 out[s] = cs
         return out
     monkeypatch.setattr(yahoo, "fetch_candles", fetch)
-    monkeypatch.setattr(yahoo, "fetch_fundamentals", lambda s, refresh=False: {
+    monkeypatch.setattr(yahoo, "fetch_fundamentals", lambda s, refresh=False, region=None: {
         "available": True, "quarters": [], "revenue_growth_yoy_pct": 12.0, "profit_growth_yoy_pct": 10.0,
         "debt_to_equity": 0.2, "eps": 10.0, "pe_ratio": 20.0, "operating_cash_flow_positive": True})
     m = rp.ReplayMarket(universe=SYMS, prefetch_fundamentals=False)
@@ -81,6 +81,13 @@ def test_validate_requires_everything():
     assert not bt.validate({**good, "t_stat": 1.2}, 20.0, CFG)["passed"]          # could be luck
     assert not bt.validate({**good, "expectancy": 5.0}, 20.0, CFG)["passed"]      # big IS->OOS decay
     assert not bt.validate({**good, "sessions": 30}, 20.0, CFG)["passed"]
+
+
+def test_validate_with_no_trades_does_not_claim_a_loss():
+    none = {"trades": 0, "sessions": 30, "net_pnl": 0, "profit_factor": None, "t_stat": 0.0,
+            "max_drawdown_pct": 0.0, "expectancy": 0}
+    v = bt.validate(none, 0.0, CFG)
+    assert not v["passed"] and "no trades" in v["summary"] and "lost money" not in v["summary"]
 
 
 def test_params_roundtrip():

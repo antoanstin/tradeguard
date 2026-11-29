@@ -6,6 +6,7 @@ type Overview = {
   banknifty: { ltp: number; change_pct: number } | null;
   sectors: { sector: string; change_pct: number; stocks: number }[];
   breadth: { advancing: number; declining: number };
+  index_name?: string; index2_name?: string;
 };
 
 export default function MarketOverview() {
@@ -17,8 +18,8 @@ export default function MarketOverview() {
     <div className="card space-y-3">
       <div className="label">Market overview</div>
       <div className="grid grid-cols-2 gap-2">
-        <Idx name="NIFTY 50" v={data.nifty} />
-        {data.banknifty ? <Idx name="NIFTY BANK" v={data.banknifty} /> : <div className="bg-bg/60 rounded-lg px-3 py-2 text-xs text-muted">BANK NIFTY not available in demo</div>}
+        <Idx name={data.index_name ?? "NIFTY 50"} v={data.nifty} />
+        {data.banknifty ? <Idx name={data.index2_name ?? "NIFTY BANK"} v={data.banknifty} /> : <div className="bg-bg/60 rounded-lg px-3 py-2 text-xs text-muted">{data.index2_name ?? "NIFTY BANK"} not available in demo</div>}
       </div>
       <div>
         <div className="flex justify-between text-xs mb-1"><span className="text-gain">{data.breadth.advancing} advancing</span><span className="text-loss">{data.breadth.declining} declining</span></div>
