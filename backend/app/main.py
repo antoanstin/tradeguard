@@ -224,6 +224,36 @@ def set_data_source(r: DataSourceReq):
     return {**engine.market.info(), "tick_seconds": engine.tick_seconds}
 
 
+@app.post("/api/data-source/add-days")
+def add_new_days():
+    """Fetch the latest real data and continue the replay with days not yet played,
+    keeping the paper-trading history (unlike switching data source, which starts over)."""
+    if engine.live is not None:
+        raise HTTPException(409, "Not available in live mode")
+    if engine.market.kind != "replay":
+        raise HTTPException(400, "Switch to real-data replay first")
+    from datetime import timedelta
+    from .data.replay import ReplayMarket
+    last = engine.last_completed_day()
+    try:
+        fresh = ReplayMarket(refresh=True)
+    except Exception as e:
+        raise HTTPException(502, f"Could not download new data: {e}")
+    new_days = [d for d in fresh.sessions if last is None or d > last]
+    if not new_days:
+        return {"new_days": 0, "last_played": str(last) if last else None,
+                "message": "No new trading days yet. New days appear after each market close (about 4-5 PM IST, Mon-Fri)."}
+    fresh.reset(fresh.sessions.index(new_days[0]))
+    try:
+        engine.extend_market(fresh)
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+    if engine.store:
+        threading.Thread(target=_background_sync, daemon=True).start()  # archive the new bars
+    return {"new_days": len(new_days), "first_new_day": str(new_days[0]), "last_new_day": str(new_days[-1]),
+            "message": f"Added {len(new_days)} new trading day(s); the replay continues from {new_days[0]}."}
+
+
 @app.get("/api/storage/status")
 def storage_status():
     from .store import store_status

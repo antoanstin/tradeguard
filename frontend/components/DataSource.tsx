@@ -22,6 +22,15 @@ export default function DataSource() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
+  async function addDays() {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await post<any>("/api/data-source/add-days");
+      setMsg({ ok: true, text: r.message });
+      refresh();
+    } catch (e: any) { setMsg({ ok: false, text: e.message }); } finally { setBusy(false); }
+  }
+
   async function load(kind: "demo" | "replay", refreshData = false) {
     if (!confirm(`Switch to ${kind === "replay" ? "REAL historical data replay" : "demo simulation"}?\n\nYour paper positions, trades and analytics will be cleared so results from different data never mix. Your risk settings are kept.`)) return;
     setBusy(true); setMsg(null);
@@ -60,9 +69,15 @@ export default function DataSource() {
           <input type="date" className="input w-44" value={start} onChange={(e) => setStart(e.target.value)}
             min={info?.first_session} max={info?.last_session} />
         </label>
-        <button className="btn-primary" disabled={busy} onClick={() => load("replay")}>{busy ? "Loading real data…" : "Load real data replay"}</button>
+        {info?.kind === "replay" ? (
+          <>
+            <button className="btn-primary" disabled={busy} onClick={addDays}>{busy ? "Checking for new days…" : "Add new trading days"}</button>
+            <button className="btn-ghost" disabled={busy} onClick={() => load("replay", true)}>Start over with fresh data</button>
+          </>
+        ) : (
+          <button className="btn-primary" disabled={busy} onClick={() => load("replay")}>{busy ? "Loading real data…" : "Load real data replay"}</button>
+        )}
         <button className="btn-ghost" disabled={busy} onClick={() => load("demo")}>Use demo simulation</button>
-        {info?.kind === "replay" && <button className="btn-ghost" disabled={busy} onClick={() => load("replay", true)}>Re-download data</button>}
       </div>
 
       <label className="text-xs text-muted flex items-center gap-2">
@@ -74,6 +89,9 @@ export default function DataSource() {
       </label>
 
       {msg && <div className={`text-sm ${msg.ok ? "text-gain" : "text-loss"}`}>{msg.text}</div>}
+      {info?.kind === "replay" && (
+        <p className="text-xs text-muted">"Add new trading days" fetches days since your last one (after each market close, about 4-5 PM IST, Mon-Fri) and continues the replay, keeping your paper-trading record. "Start over" and switching source begin a new paper run.</p>
+      )}
 
       {info?.kind === "replay" && (
         <div className="text-xs text-muted space-y-1">

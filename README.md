@@ -69,7 +69,7 @@ Switch on **Setup & Risk → Market data source**:
 
 A strategy is **validated** only if its unseen-data results pass every check: at least 100 trades and 60 sessions, positive net P&L after charges, profit factor ≥ 1.2, t-stat ≥ 2 (unlikely to be luck), drawdown ≤ 10% of capital, and keeping ≥ 50% of its training performance. Passing ticks one item on the live-trading checklist. Results are saved in `backend/.cache/backtests/`.
 
-Yahoo serves only ~60 days of 5-minute bars, so the app **archives** them: each refresh adds new days to the cache. Use **Setup → Re-download data** every few weeks so the history grows. Validation needs at least 60 unseen sessions, so it can't pass until roughly 100+ sessions are archived.
+Yahoo serves only ~60 days of 5-minute bars, so the app **archives** them: each refresh adds new days to the cache. Use **Setup → Add new trading days** regularly (after market close) so the history grows; it keeps your paper record. Validation needs at least 60 unseen sessions, so it can't pass until roughly 100+ sessions are archived.
 
 ## Broker connection (Phase 7 · Zerodha Kite)
 

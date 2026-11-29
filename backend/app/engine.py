@@ -59,6 +59,27 @@ class Engine:
         self.status_message = "Complete investment setup to begin."
         self.market.advance()
 
+    def last_completed_day(self):
+        """Date of the last session whose end-of-day was booked in this run (None if none)."""
+        from datetime import date as _date
+        return _date.fromisoformat(self.daily[-1]["date"]) if self.daily else None
+
+    def extend_market(self, market) -> None:
+        """Swap in a market with newer data WITHOUT starting a new run: paper trades, daily P&L,
+        orders and the audit log are kept, so the paper record keeps growing."""
+        with self.lock:
+            if self.positions:
+                raise ValueError("Close open paper positions first (or wait for the 15:15 square-off)")
+            if self.live is not None:
+                raise ValueError("Not available in live mode")
+            old = self.market.kind
+            self.market = market
+            self.broker = PaperBroker(market)
+            self.signals, self._signal_bar = {}, {}
+            self.risk = rm.RiskState(kill_switch=self.risk.kill_switch, seen_keys=self.risk.seen_keys)
+            self.market.advance()
+            self._log("user", "new_days_added", {"from": old, "resume_at": str(market.session_date)})
+
     def set_market(self, market) -> None:
         """Switch data source. Paper history is cleared so results from different data never mix."""
         with self.lock:

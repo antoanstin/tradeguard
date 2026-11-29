@@ -137,3 +137,32 @@ def test_large_open_gap_blocks_symbol(market):
                                       close=c.close * 1.5, volume=c.volume)
     h = market.symbol_health("AAA")
     assert not h["ok"] and any("gap" in i for i in h["issues"])
+
+
+def test_adding_new_days_keeps_paper_history(market, monkeypatch):
+    e = Engine(market=market)
+    e.set_config(TradingConfig(capital=100_000, max_daily_loss=2_000, max_loss_per_trade=500,
+                               daily_profit_target=1_000, capital_per_trade_pct=20))
+    e.new_run()
+    run, n_days = e.run_id, None
+    e.simulate_days(2)
+    n_days, n_trades = len(e.daily), len(e.trades)
+    last = e.last_completed_day()
+    fresh = rp.ReplayMarket(universe=SYMS, prefetch_fundamentals=False)
+    newer = [d for d in fresh.sessions if d > last]
+    fresh.reset(fresh.sessions.index(newer[0]))
+    e.extend_market(fresh)
+    assert e.run_id == run and len(e.daily) == n_days and len(e.trades) == n_trades   # nothing lost
+    assert e.market.session_date == newer[0]
+    e.simulate_days(1)
+    assert len(e.daily) == n_days + 1 and e.daily[-1]["date"] == str(newer[0])        # record keeps growing
+
+
+def test_cannot_add_days_with_open_positions(market):
+    from datetime import datetime, timezone
+    from app.models import Position, Side
+    e = Engine(market=market)
+    e.positions["p"] = Position(id="p", symbol="AAA", side=Side.BUY, quantity=1, avg_price=1, stop_loss=0.5, target=2,
+                                ltp=1, unrealized_pnl=0, opened_at=datetime.now(timezone.utc), strategy="t")
+    with pytest.raises(ValueError, match="open paper positions"):
+        e.extend_market(market)
