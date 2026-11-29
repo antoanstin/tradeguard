@@ -1,0 +1,10 @@
+fastapi==0.115.6
+uvicorn==0.32.1
+pydantic==2.10.4
+pytest==8.3.4
+httpx==0.28.1
+yfinance==1.2.0
+cryptography==50.0.2
+scikit-learn==1.6.1
+pandas==2.3.3
+# optional (needs: brew install libomp)  xgboost

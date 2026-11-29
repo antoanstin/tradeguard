@@ -1,0 +1,92 @@
+"use client";
+import { useState } from "react";
+import { post, usePoll } from "@/lib/api";
+
+type Info = {
+  kind: "demo" | "replay"; label: string; source: string; is_real: boolean; symbols: number;
+  sessions_total: number | null; session_index: number; first_session?: string; last_session?: string;
+  finished: boolean; fundamentals_loaded?: number; skipped_symbols?: Record<string, string>; adjustments?: Record<string, string>; notes?: string[];
+  tick_seconds: number;
+};
+
+const SPEEDS = [
+  { s: 2, l: "Fast (2 s per 5-min bar)" },
+  { s: 5, l: "Medium (5 s per bar)" },
+  { s: 10, l: "Slow (10 s per bar)" },
+  { s: 30, l: "Very slow (30 s per bar)" },
+];
+
+export default function DataSource() {
+  const { data: info, refresh } = usePoll<Info>("/api/data-source", 5000);
+  const [start, setStart] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  async function load(kind: "demo" | "replay", refreshData = false) {
+    if (!confirm(`Switch to ${kind === "replay" ? "REAL historical data replay" : "demo simulation"}?\n\nYour paper positions, trades and analytics will be cleared so results from different data never mix. Your risk settings are kept.`)) return;
+    setBusy(true); setMsg(null);
+    try {
+      const r = await post<Info>("/api/data-source", { kind, start_date: start || null, refresh: refreshData });
+      setMsg({ ok: true, text: kind === "replay" ? `Loaded ${r.symbols} stocks, ${r.sessions_total} sessions (${r.first_session} → ${r.last_session}).` : "Switched to demo simulation." });
+      refresh();
+    } catch (e: any) { setMsg({ ok: false, text: e.message }); } finally { setBusy(false); }
+  }
+
+  return (
+    <div id="data" className="card space-y-3 scroll-mt-20">
+      <div className="flex items-center gap-2 flex-wrap">
+        <div className="text-sm font-medium">Market data source</div>
+        {info && <span className={`text-xs font-semibold rounded-full px-2 py-0.5 ${info.is_real ? "bg-gain/15 text-gain" : "bg-warn/15 text-warn"}`}>{info.label}</span>}
+      </div>
+
+      <div className="grid sm:grid-cols-3 gap-2 text-sm">
+        <div className={`rounded-lg border p-3 ${info?.kind === "demo" ? "border-brand" : "border-line"}`}>
+          <b>Demo simulation</b>
+          <div className="text-xs text-muted">Random prices for learning the controls. Works offline.</div>
+        </div>
+        <div className={`rounded-lg border p-3 ${info?.kind === "replay" ? "border-brand" : "border-line"}`}>
+          <b>Real data · historical replay</b>
+          <div className="text-xs text-muted">Real NSE prices (Yahoo Finance) from the last ~60 trading days, replayed bar by bar. Works any time, even when the market is closed.</div>
+        </div>
+        <div className="rounded-lg border border-line p-3 opacity-60">
+          <b>Live data</b>
+          <div className="text-xs text-muted">Comes from your broker's API (Angel One / Zerodha) in Phase 7. Yahoo's live quotes are delayed, so they aren't used for live trading.</div>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="text-xs text-muted space-y-1">
+          <span className="block">Replay start date (optional)</span>
+          <input type="date" className="input w-44" value={start} onChange={(e) => setStart(e.target.value)}
+            min={info?.first_session} max={info?.last_session} />
+        </label>
+        <button className="btn-primary" disabled={busy} onClick={() => load("replay")}>{busy ? "Loading real data…" : "Load real data replay"}</button>
+        <button className="btn-ghost" disabled={busy} onClick={() => load("demo")}>Use demo simulation</button>
+        {info?.kind === "replay" && <button className="btn-ghost" disabled={busy} onClick={() => load("replay", true)}>Re-download data</button>}
+      </div>
+
+      <label className="text-xs text-muted flex items-center gap-2">
+        Replay speed
+        <select className="input w-56" value={info?.tick_seconds ?? 10}
+          onChange={async (e) => { await post("/api/settings/speed", { seconds: Number(e.target.value) }); refresh(); }}>
+          {SPEEDS.map((x) => <option key={x.s} value={x.s}>{x.l}</option>)}
+        </select>
+      </label>
+
+      {msg && <div className={`text-sm ${msg.ok ? "text-gain" : "text-loss"}`}>{msg.text}</div>}
+
+      {info?.kind === "replay" && (
+        <div className="text-xs text-muted space-y-1">
+          <div>Session {info.session_index} of {info.sessions_total} · {info.symbols} stocks · fundamentals loaded for {info.fundamentals_loaded}/{info.symbols}{info.finished && <b className="text-warn"> · replay finished</b>}</div>
+          {info.skipped_symbols && Object.keys(info.skipped_symbols).length > 0 && (
+            <div className="text-warn">Skipped: {Object.entries(info.skipped_symbols).map(([k, v]) => `${k} (${v})`).join(", ")}</div>
+          )}
+          {info.adjustments && Object.keys(info.adjustments).length > 0 && (
+            <div>Data corrections: {Object.entries(info.adjustments).map(([k, v]) => `${k}: ${v}`).join("; ")}</div>
+          )}
+          <ul className="list-disc pl-5">{info.notes?.map((n) => <li key={n}>{n}</li>)}</ul>
+        </div>
+      )}
+    </div>
+  );
+}
