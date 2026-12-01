@@ -3,6 +3,7 @@ import Link from "next/link";
 import { money, qty, signed, tone, usePoll, type Position, type Signal, type Summary } from "@/lib/api";
 import { Empty, SideBadge, SignalCard, Stat } from "@/components/ui";
 import MarketOverview from "@/components/MarketOverview";
+import AutopilotCard from "@/components/AutopilotCard";
 
 export default function Dashboard() {
   const { data: s } = usePoll<Summary>("/api/summary", 2000);
@@ -12,11 +13,15 @@ export default function Dashboard() {
 
   if (!s.configured) {
     return (
+      <div className="space-y-4">
+      <AutopilotCard />
       <div className="card max-w-xl mx-auto mt-10 text-center space-y-3">
         <h1 className="text-2xl font-semibold">Welcome to TradeGuard</h1>
         <p className="text-muted">Before any trading — even with virtual money — set how much you want to practise with and how much you are willing to lose.</p>
         <Link href="/setup" className="btn-primary">Start investment setup</Link>
         <p className="text-xs text-muted">New to the market? Read <Link className="underline" href="/learn">Learn the basics</Link> first.</p>
+        <p className="text-xs text-muted">Or let the autopilot above set up ₹1,00,000 of virtual money and start trading at 09:00 IST.</p>
+      </div>
       </div>
     );
   }
@@ -25,6 +30,7 @@ export default function Dashboard() {
   return (
     <div className="space-y-4">
       <h1 className="text-xl font-semibold">Dashboard</h1>
+      <AutopilotCard />
       <div className={`card border-l-4 ${pending.length ? "border-l-brand" : "border-l-muted"}`}>
         <div className="label">Engine status</div>
         <div className="mt-1">{s.status_message}</div>

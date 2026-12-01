@@ -13,6 +13,8 @@ type Info = {
 const NAMES: Record<Kind, string> = { demo: "demo simulation", replay: "REAL NSE data replay", replay_us: "REAL US stocks replay" };
 
 const SPEEDS = [
+  { s: 0.2, l: "Turbo (0.2 s per bar, ~15 s a day)" },
+  { s: 1, l: "Very fast (1 s per bar)" },
   { s: 2, l: "Fast (2 s per 5-min bar)" },
   { s: 5, l: "Medium (5 s per bar)" },
   { s: 10, l: "Slow (10 s per bar)" },

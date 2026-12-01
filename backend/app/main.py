@@ -85,6 +85,20 @@ from .brokers.manager import BrokerManager, live_checklist  # noqa: E402
 
 BROKER = BrokerManager()
 
+# ---------- autopilot: trades paper money on its own 09:00-18:00 IST every day ----------
+from .autopilot import Autopilot  # noqa: E402
+
+
+def _autopilot_extend():
+    """Replay ran out of history during the autopilot window: load newer real days, keeping the record."""
+    try:
+        return add_new_days()
+    except HTTPException as e:
+        raise RuntimeError(e.detail)
+
+
+AUTOPILOT = Autopilot(engine, extend_market=_autopilot_extend)
+
 
 @app.on_event("startup")
 async def _start_loop():
@@ -94,6 +108,15 @@ async def _start_loop():
             if not getattr(engine, "paused", False):
                 await asyncio.to_thread(engine.tick)
     asyncio.create_task(loop())
+
+    async def autopilot_loop():
+        while True:
+            try:
+                await asyncio.to_thread(AUTOPILOT.check)
+            except Exception as e:  # never let the scheduler die
+                AUTOPILOT.status = f"Autopilot error: {e}"
+            await asyncio.sleep(15)
+    asyncio.create_task(autopilot_loop())
 
 
 # ---------- health (public, for the hosting platform) ----------
@@ -181,7 +204,7 @@ def auto_execute(t: Toggle):
 
 
 class Speed(BaseModel):
-    seconds: float = Field(ge=1, le=60)
+    seconds: float = Field(ge=0.2, le=60)
 
 
 @app.post("/api/settings/speed")
@@ -289,6 +312,31 @@ def market_overview():
             "breadth": {"advancing": sum(1 for v in sectors.values() for x in v if x > 0),
                         "declining": sum(1 for v in sectors.values() for x in v if x < 0)},
         }
+
+
+class AutopilotReq(BaseModel):
+    enabled: Optional[bool] = None
+    capital: Optional[float] = Field(default=None, gt=0)
+    start: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    end: Optional[str] = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+@app.get("/api/autopilot")
+def autopilot_status():
+    return AUTOPILOT.summary()
+
+
+@app.post("/api/autopilot")
+def autopilot_update(r: AutopilotReq):
+    AUTOPILOT.update(enabled=r.enabled, capital=r.capital, start=r.start, end=r.end)
+    return AUTOPILOT.summary()
+
+
+@app.post("/api/autopilot/reset")
+def autopilot_reset():
+    """Start counting the autopilot's total profit from zero again."""
+    AUTOPILOT.reset_history()
+    return AUTOPILOT.summary()
 
 
 @app.post("/api/settings/pause")
