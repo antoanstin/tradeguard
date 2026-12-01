@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ConfirmDialog";
 import { useEffect, useState } from "react";
 import { api, post, signed, tone, usePoll } from "@/lib/api";
 import { Empty } from "@/components/ui";
@@ -44,9 +45,10 @@ export default function Models() {
   }
   async function activate(id: string | null) {
     setErr(null);
-    if (id && !confirm(meta?.validated
-      ? "Use this model to propose PAPER trades? Risk limits still apply."
-      : "This model is NOT validated: it did not prove an edge on unseen data.\n\nUse it for PAPER trades anyway, for research? Risk limits still apply and live trading stays locked.")) return;
+    if (id && !(await confirmDialog(meta?.validated
+      ? { title: "Use this model for paper trades?", confirmLabel: "Use model", body: "It will propose PAPER trades. Risk limits still apply." }
+      : { title: "Use an unvalidated model?", tone: "warn", confirmLabel: "Use for paper trades",
+          body: "This model did not prove an edge on unseen data.\n\nUse it for PAPER trades anyway, for research? Risk limits still apply and live trading stays locked." }))) return;
     try { await post("/api/ml/activate", { model_id: id, min_ev_R: minEv }); refresh(); }
     catch (e: any) { setErr(e.message); }
   }

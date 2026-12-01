@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ConfirmDialog";
 import { useState } from "react";
 import { money, post, signed, tone, usePoll } from "@/lib/api";
 import { PnlBars } from "@/components/ui";
@@ -41,7 +42,7 @@ export default function AutopilotCard() {
             {a.enabled ? "Turn off" : "Turn on"}
           </button>
           <button className="btn-ghost" disabled={busy}
-            onClick={() => confirm("Start counting the autopilot's total profit from zero?") && send("/api/autopilot/reset")}>
+            onClick={async () => { if (await confirmDialog({ title: "Reset the autopilot total?", tone: "warn", confirmLabel: "Reset total", body: "Total profit, trades and daily history start again from zero. Your paper trades are kept." })) send("/api/autopilot/reset"); }}>
             Reset total
           </button>
         </div>

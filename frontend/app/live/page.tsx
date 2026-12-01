@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ConfirmDialog";
 import Link from "next/link";
 import { useState } from "react";
 import { money, post, signed, tone, usePoll } from "@/lib/api";
@@ -77,7 +78,7 @@ export default function Live() {
                 <button className="btn-ghost" disabled={busy} onClick={() => act("/api/live/reconcile", undefined, "Checked against Zerodha")}>Check against Zerodha</button>
                 {s.suspended && <button className="btn-ghost" disabled={busy} onClick={() => act("/api/live/resume-entries", undefined, "New entries allowed again")}>Resume entries</button>}
                 <button className="btn-ghost" disabled={busy || s.positions.length > 0} title={s.positions.length ? "Close live positions first" : ""}
-                  onClick={() => { if (confirm("Switch off live trading and go back to paper trading?")) act("/api/live/disable", undefined, "Live mode is off"); }}>
+                  onClick={async () => { if (await confirmDialog({ title: "Switch off live trading?", confirmLabel: "Switch off", body: "You go back to paper trading." })) act("/api/live/disable", undefined, "Live mode is off"); }}>
                   Switch off live trading
                 </button>
               </div>

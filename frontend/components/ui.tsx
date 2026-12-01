@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ConfirmDialog";
 import { useState } from "react";
 import { api, money, post, qty, signed, tone, type Signal } from "@/lib/api";
 
@@ -57,10 +58,10 @@ export function SignalCard({ s, onDone }: { s: Signal; onDone?: () => void }) {
         const live = await api<{ enabled: boolean }>("/api/live/status");
         if (live.enabled) {
           const value = s.entry * s.quantity;
-          const ok = confirm(
-            `PLACE A REAL ORDER AT ZERODHA?\n\n${s.side === "BUY" ? "BUY" : "SELL (short)"} ${s.quantity} ${s.symbol} at market (~₹${s.entry.toFixed(2)})\n` +
+          const ok = await confirmDialog({ title: "Place a real order at Zerodha?", tone: "danger", confirmLabel: "Place real order", body:
+            `${s.side === "BUY" ? "BUY" : "SELL (short)"} ${s.quantity} ${s.symbol} at market (~₹${s.entry.toFixed(2)})\n` +
             `Value ≈ ₹${value.toLocaleString("en-IN", { maximumFractionDigits: 0 })}\nStop-loss ₹${s.stop_loss.toFixed(2)} (placed at Zerodha) · target ₹${s.target.toFixed(2)}\n` +
-            `Planned loss if stopped ≈ ₹${s.risk_amount.toFixed(0)} plus charges (can be larger if the price gaps).\n\nThis uses real money.`);
+            `Planned loss if stopped ≈ ₹${s.risk_amount.toFixed(0)} plus charges (can be larger if the price gaps).\n\nThis uses real money.` });
           if (!ok) { setBusy(false); return; }
           body = { live_confirmed: true, quantity: s.quantity };
         }

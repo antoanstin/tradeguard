@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ConfirmDialog";
 import { useEffect, useState } from "react";
 import { api, money, post, signed, tone, usePoll } from "@/lib/api";
 import { Empty, SideBadge } from "@/components/ui";
@@ -36,7 +37,7 @@ export default function Broker() {
     catch (e: any) { setFlash({ ok: false, text: e.message }); setBusy(false); }
   }
   async function disconnect() {
-    if (!confirm("Log out of Zerodha in this app? The saved session is deleted.")) return;
+    if (!(await confirmDialog({ title: "Log out of Zerodha?", tone: "warn", confirmLabel: "Log out", body: "The saved session in this app is deleted." }))) return;
     await post("/api/broker/disconnect"); refresh();
   }
   async function confirmItem(field: "static_ip_confirmed" | "algo_rules_read", value: boolean) {

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import "./globals.css";
 import Shell from "@/components/Shell";
 import AuthGate from "@/components/AuthGate";
+import { ConfirmHost } from "@/components/ConfirmDialog";
 
 export const metadata: Metadata = {
   title: "TradeGuard",
@@ -13,6 +14,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en">
       <body>
         <AuthGate><Shell>{children}</Shell></AuthGate>
+        <ConfirmHost />
       </body>
     </html>
   );

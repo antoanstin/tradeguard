@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ConfirmDialog";
 import { useState } from "react";
 import { money, post, signed, tone } from "@/lib/api";
 import EquityChart from "@/components/EquityChart";
@@ -7,7 +8,8 @@ import { SideBadge } from "@/components/ui";
 export function useAsPaperStrategy() {
   const [msg, setMsg] = useState<string | null>(null);
   async function use(params: any, label: string) {
-    if (!confirm(`Use "${label}" for PAPER trade proposals?\n\nIt is NOT validated. Risk limits still apply and live trading stays locked.`)) return;
+    if (!(await confirmDialog({ title: `Use "${label}" for paper trades?`, tone: "warn", confirmLabel: "Use strategy",
+      body: "It is NOT validated. Risk limits still apply and live trading stays locked." }))) return;
     try {
       const r = await post<any>("/api/strategy/active", { params, label });
       setMsg(`Paper trading now uses: ${label}${r.note ? ` (${r.note})` : ""}`);

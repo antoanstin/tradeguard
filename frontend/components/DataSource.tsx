@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ConfirmDialog";
 import { useState } from "react";
 import { post, usePoll } from "@/lib/api";
 
@@ -37,7 +38,8 @@ export default function DataSource() {
   }
 
   async function load(kind: Kind, refreshData = false) {
-    if (!confirm(`Switch to ${NAMES[kind]}?\n\nYour paper positions, trades and analytics will be cleared so results from different data never mix. Your risk settings are kept.`)) return;
+    if (!(await confirmDialog({ title: `Switch to ${NAMES[kind]}?`, tone: "warn", confirmLabel: "Switch",
+      body: "Your paper positions, trades and analytics will be cleared so results from different data never mix. Your risk settings are kept." }))) return;
     setBusy(true); setMsg(null);
     try {
       const r = await post<Info>("/api/data-source", { kind, start_date: start || null, refresh: refreshData });

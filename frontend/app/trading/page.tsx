@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ConfirmDialog";
 import { useState } from "react";
 import { money, post, qty, signed, tone, usePoll, type Order, type Position, type Signal, type Summary } from "@/lib/api";
 import { Empty, SideBadge, SignalCard } from "@/components/ui";
@@ -18,7 +19,8 @@ export default function Trading() {
 
   async function toggleAuto() {
     const next = !s?.auto_execute_paper;
-    if (next && !confirm("Let the engine place PAPER trades automatically, without asking you?\n\nAll risk limits still apply. This only affects virtual money.")) return;
+    if (next && !(await confirmDialog({ title: "Turn on auto-execute?", confirmLabel: "Turn on",
+      body: "The engine places PAPER trades automatically, without asking you.\n\nAll risk limits still apply. This only affects virtual money." }))) return;
     await post("/api/settings/auto-execute", { enabled: next }); rs();
   }
   async function simulate(days: number) {
@@ -29,7 +31,7 @@ export default function Trading() {
     } catch (e: any) { setSimMsg(e.message); } finally { setBusy(false); }
   }
   async function closePos(id: string) {
-    if (!confirm("Close this position at the current market price?")) return;
+    if (!(await confirmDialog({ title: "Close this position?", tone: "warn", confirmLabel: "Close position", body: "It is closed at the current market price." }))) return;
     await post(`/api/positions/${id}/close`); rp();
   }
 

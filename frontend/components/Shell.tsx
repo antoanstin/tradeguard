@@ -1,4 +1,5 @@
 "use client";
+import { confirmDialog } from "@/components/ConfirmDialog";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -26,7 +27,8 @@ export default function Shell({ children }: { children: React.ReactNode }) {
   const [busy, setBusy] = useState(false);
 
   async function stopAll() {
-    if (!confirm("STOP ALL TRADING?\n\nThis cancels pending proposals, closes every open position at market, and blocks new trades until you reset it.")) return;
+    if (!(await confirmDialog({ title: "Stop all trading?", tone: "danger", confirmLabel: "Stop all trading",
+      body: "This cancels pending proposals, closes every open position at market, and blocks new trades until you reset it." }))) return;
     setBusy(true);
     try { await post("/api/kill-switch"); await refresh(); } finally { setBusy(false); }
   }
@@ -83,7 +85,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
             <div className="ml-auto flex items-center gap-2 shrink-0">
               {s?.kill_switch ? (
                 <button className="btn-ghost text-warn text-xs md:text-sm" onClick={async () => {
-                  if (confirm("Reset the emergency stop and allow trading again?")) { await post("/api/kill-switch/reset"); refresh(); }
+                  if (await confirmDialog({ title: "Reset the emergency stop?", tone: "warn", confirmLabel: "Allow trading", body: "Trading, including the autopilot, can start again." })) { await post("/api/kill-switch/reset"); refresh(); }
                 }}><span className="md:hidden">Reset stop</span><span className="hidden md:inline">Reset emergency stop</span></button>
               ) : null}
               <button className="btn-danger font-bold tracking-wide text-xs md:text-sm whitespace-nowrap" onClick={stopAll} disabled={busy || s?.kill_switch}>
