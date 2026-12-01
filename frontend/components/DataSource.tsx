@@ -3,15 +3,15 @@ import { confirmDialog } from "@/components/ConfirmDialog";
 import { useState } from "react";
 import { post, usePoll } from "@/lib/api";
 
-type Kind = "demo" | "replay" | "replay_us";
+type Kind = "demo" | "replay" | "replay_us" | "live_yahoo";
 type Info = {
   kind: Kind; label: string; source: string; is_real: boolean; symbols: number;
   sessions_total: number | null; session_index: number; first_session?: string; last_session?: string;
   finished: boolean; fundamentals_loaded?: number; skipped_symbols?: Record<string, string>; adjustments?: Record<string, string>; notes?: string[];
-  tick_seconds: number; market_name?: string; fx_rate?: number | null; data_ready_note?: string;
+  tick_seconds: number; market_open?: boolean; health?: { ok: boolean; reason: string }; market_name?: string; fx_rate?: number | null; data_ready_note?: string;
 };
 
-const NAMES: Record<Kind, string> = { demo: "demo simulation", replay: "REAL NSE data replay", replay_us: "REAL US stocks replay" };
+const NAMES: Record<Kind, string> = { demo: "demo simulation", replay: "REAL NSE data replay", replay_us: "REAL US stocks replay", live_yahoo: "today's real NSE prices" };
 
 const SPEEDS = [
   { s: 0.2, l: "Turbo (0.2 s per bar, ~15 s a day)" },
@@ -43,7 +43,7 @@ export default function DataSource() {
     setBusy(true); setMsg(null);
     try {
       const r = await post<Info>("/api/data-source", { kind, start_date: start || null, refresh: refreshData });
-      setMsg({ ok: true, text: kind !== "demo" ? `Loaded ${r.symbols} stocks, ${r.sessions_total} sessions (${r.first_session} → ${r.last_session}).` : "Switched to demo simulation." });
+      setMsg({ ok: true, text: kind === "live_yahoo" ? `Loaded ${r.symbols} stocks with today's prices.` : kind !== "demo" ? `Loaded ${r.symbols} stocks, ${r.sessions_total} sessions (${r.first_session} → ${r.last_session}).` : "Switched to demo simulation." });
       refresh();
     } catch (e: any) { setMsg({ ok: false, text: e.message }); } finally { setBusy(false); }
   }
@@ -68,9 +68,9 @@ export default function DataSource() {
           <b>Real data · US stocks replay</b>
           <div className="text-xs text-muted">Apple, Tesla, big tech, chipmakers and EV makers (NYSE/Nasdaq), last ~60 days. Paper only. Prices converted to ₹ at the previous day's USD/INR rate; no short selling.</div>
         </div>
-        <div className="rounded-lg border border-line p-3 opacity-60">
-          <b>Live data</b>
-          <div className="text-xs text-muted">Comes from your broker's API (Angel One / Zerodha) in Phase 7. Yahoo's live quotes are delayed, so they aren't used for live trading.</div>
+        <div className={`rounded-lg border p-3 ${info?.kind === "live_yahoo" ? "border-brand" : "border-line"}`}>
+          <b>Real data · today, live</b>
+          <div className="text-xs text-muted">Today's NSE prices from Yahoo Finance at the real market pace (09:15–15:30 IST). Paper only; the autopilot uses this. Real-money orders still need Zerodha.</div>
         </div>
       </div>
 
@@ -80,7 +80,10 @@ export default function DataSource() {
           <input type="date" className="input w-44" value={start} onChange={(e) => setStart(e.target.value)}
             min={info?.first_session} max={info?.last_session} />
         </label>
-        {info && info.kind !== "demo" && (
+        {info?.kind !== "live_yahoo" && (
+          <button className="btn-ghost" disabled={busy} onClick={() => load("live_yahoo")}>{busy ? "Loading today's prices…" : "Use today's live prices"}</button>
+        )}
+        {info && (info.kind === "replay" || info.kind === "replay_us") && (
           <>
             <button className="btn-primary" disabled={busy} onClick={addDays}>{busy ? "Checking for new days…" : "Add new trading days"}</button>
             <button className="btn-ghost" disabled={busy} onClick={() => load(info.kind, true)}>Start over with fresh data</button>
@@ -95,20 +98,28 @@ export default function DataSource() {
         {info?.kind !== "demo" && <button className="btn-ghost" disabled={busy} onClick={() => load("demo")}>Use demo simulation</button>}
       </div>
 
-      <label className="text-xs text-muted flex items-center gap-2">
+      {info?.kind === "live_yahoo" && (
+        <div className="text-xs text-muted space-y-1">
+          <div>{info.symbols} stocks · market {info.market_open ? <b className="text-gain">open</b> : <b>closed</b>}
+            {info.health && <> · {info.health.ok ? <span className="text-gain">data OK</span> : <span className="text-warn">{info.health.reason}</span>}</>}</div>
+          <ul className="list-disc pl-5">{info.notes?.map((n) => <li key={n}>{n}</li>)}</ul>
+        </div>
+      )}
+
+      {info?.kind !== "live_yahoo" && <label className="text-xs text-muted flex items-center gap-2">
         Replay speed
         <select className="input w-56" value={info?.tick_seconds ?? 10}
           onChange={async (e) => { await post("/api/settings/speed", { seconds: Number(e.target.value) }); refresh(); }}>
           {SPEEDS.map((x) => <option key={x.s} value={x.s}>{x.l}</option>)}
         </select>
-      </label>
+      </label>}
 
       {msg && <div className={`text-sm ${msg.ok ? "text-gain" : "text-loss"}`}>{msg.text}</div>}
-      {info && info.kind !== "demo" && (
+      {info && (info.kind === "replay" || info.kind === "replay_us") && (
         <p className="text-xs text-muted">"Add new trading days" fetches days since your last one ({info.data_ready_note ?? "after each market close"}) and continues the replay, keeping your paper-trading record. "Start over" and switching source begin a new paper run.</p>
       )}
 
-      {info && info.kind !== "demo" && (
+      {info && (info.kind === "replay" || info.kind === "replay_us") && (
         <div className="text-xs text-muted space-y-1">
           <div>Session {info.session_index} of {info.sessions_total} · {info.symbols} stocks · fundamentals loaded for {info.fundamentals_loaded}/{info.symbols}{info.finished && <b className="text-warn"> · replay finished</b>}</div>
           {info.skipped_symbols && Object.keys(info.skipped_symbols).length > 0 && (

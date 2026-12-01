@@ -89,22 +89,20 @@ BROKER = BrokerManager()
 from .autopilot import Autopilot  # noqa: E402
 
 
-def _autopilot_extend():
-    """Replay ran out of history during the autopilot window: load newer real days, keeping the record."""
-    try:
-        return add_new_days()
-    except HTTPException as e:
-        raise RuntimeError(e.detail)
+def _autopilot_live_market():
+    """The autopilot trades today's real NSE prices (Yahoo, real time). Switching starts a new paper run."""
+    from .data.yahoo_live import YahooLiveMarket
+    engine.set_market(YahooLiveMarket())
 
 
-AUTOPILOT = Autopilot(engine, extend_market=_autopilot_extend)
+AUTOPILOT = Autopilot(engine, make_live_market=_autopilot_live_market)
 
 
 @app.on_event("startup")
 async def _start_loop():
     async def loop():
         while True:
-            await asyncio.sleep(engine.tick_seconds)
+            await asyncio.sleep(max(engine.tick_seconds, 5) if getattr(engine.market, "is_live", False) else engine.tick_seconds)
             if not getattr(engine, "paused", False):
                 await asyncio.to_thread(engine.tick)
     asyncio.create_task(loop())
@@ -217,7 +215,7 @@ def speed(r: Speed):
 
 # ---------- data source ----------
 class DataSourceReq(BaseModel):
-    kind: str = Field(pattern="^(demo|replay|replay_us)$")  # replay = NSE, replay_us = US stocks
+    kind: str = Field(pattern="^(demo|replay|replay_us|live_yahoo)$")  # replay = NSE, replay_us = US, live_yahoo = today's NSE
     start_date: Optional[str] = None   # replay: first session to replay (YYYY-MM-DD)
     refresh: bool = False              # replay: ignore cache and re-download
 
@@ -235,6 +233,12 @@ def set_data_source(r: DataSourceReq):
         raise HTTPException(409, "Leave live mode before changing the data source")
     if r.kind == "demo":
         market = DemoMarket(seed=int(os.getenv("DEMO_SEED", "7")))
+    elif r.kind == "live_yahoo":
+        from .data.yahoo_live import YahooLiveMarket
+        try:
+            market = YahooLiveMarket()
+        except Exception as e:
+            raise HTTPException(502, f"Could not load today's market data: {e}")
     else:
         from .data.regions import BY_KIND
         from .data.replay import ReplayMarket  # needs yfinance
@@ -243,7 +247,7 @@ def set_data_source(r: DataSourceReq):
         except Exception as e:  # network / provider failure: keep current source
             raise HTTPException(502, f"Could not load real market data: {e}")
     engine.set_market(market)
-    if r.kind != "demo" and engine.store:
+    if r.kind in ("replay", "replay_us") and engine.store:
         threading.Thread(target=_background_sync, daemon=True).start()  # archive newly downloaded bars
     return {**engine.market.info(), "tick_seconds": engine.tick_seconds}
 

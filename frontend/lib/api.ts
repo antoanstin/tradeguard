@@ -70,7 +70,7 @@ export type Summary = {
   signal_source: { type: "rule" | "ml"; name: string; model_id?: string; validated?: boolean };
   live: { enabled: boolean; alerts?: { at: string; level: string; text: string }[]; reconcile_ok?: boolean };
   market: { sim_time: string; session_date: string; bar: number; nifty: number; nifty_change_pct: number;
-            banknifty: { ltp: number; change_pct: number } | null; label: string; kind: "demo" | "replay" | "replay_us";
+            banknifty: { ltp: number; change_pct: number } | null; label: string; kind: "demo" | "replay" | "replay_us" | "live_yahoo";
             market?: "NSE" | "US"; index_name?: string; index2_name?: string; tz?: string; tz_label?: string; fx_rate?: number | null;
             is_real: boolean; finished: boolean; ok: boolean; reason: string; source: string; is_live: boolean };
   paper_gate: { passed: boolean; checks: Record<string, boolean>; days: number; trades: number; net_pnl: number; max_drawdown: number };

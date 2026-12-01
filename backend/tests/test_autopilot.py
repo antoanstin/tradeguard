@@ -59,3 +59,31 @@ def test_respects_emergency_stop(pilot):
     pilot.engine.risk.kill_switch = True
     pilot.check(at(10))
     assert pilot.current is None and not pilot.engine.auto_execute_paper
+
+
+def test_switches_to_todays_prices_at_open(pilot):
+    from app.data.demo import DemoMarket
+    eng = pilot.engine
+    calls = []
+
+    def make_live():
+        m = DemoMarket(seed=5)
+        m.kind = "live_yahoo"  # stand-in for the Yahoo real-time market (no network in tests)
+        eng.set_market(m)
+        calls.append(1)
+
+    pilot.make_live_market = make_live
+    pilot.check(at(9, 0))
+    assert calls and eng.market.kind == "live_yahoo"
+    assert pilot.current["run_id"] == eng.run_id and pilot.current["start_trades"] == 0
+    pilot.check(at(9, 1))
+    assert len(calls) == 1  # already on live prices: no second switch
+
+
+def test_live_market_failure_is_reported(pilot):
+    def boom():
+        raise RuntimeError("network down")
+    pilot.make_live_market = boom
+    pilot.check(at(9, 0))
+    assert pilot.current is not None
+    assert "network down" in pilot.summary()["status"]

@@ -49,6 +49,9 @@ class LiveMarket:
     is_real = True
     square_off_bar = 71        # the 15:10-15:15 bar; square-off runs once it completes at 15:15
     seed = 0
+    feed_name = "Zerodha"
+    max_quote_age = MAX_QUOTE_AGE
+    max_bar_age = MAX_BAR_AGE
 
     def __init__(self, client, universe: Optional[List[Dict]] = None, now: Callable[[], datetime] = None,
                  background: bool = True, quote_every: float = 5.0, history_days: int = 420,
@@ -212,7 +215,7 @@ class LiveMarket:
     def ltp(self, sym: str) -> float:
         with self._lock:
             q = self._quotes.get(sym)
-            fresh = self._quote_time and self.now() - self._quote_time <= MAX_QUOTE_AGE
+            fresh = self._quote_time and self.now() - self._quote_time <= self.max_quote_age
         if q and fresh:
             return float(q)
         bars = self.session.get(sym)
@@ -248,12 +251,12 @@ class LiveMarket:
         elif n.weekday() >= 5 or not (OPEN <= n.time() <= CLOSE):
             reason = "Market is closed"
         elif err:
-            reason = f"Zerodha data refresh failed ({err})"
+            reason = f"{self.feed_name} data refresh failed ({err})"
         elif self.bar < 2:
             reason = "Waiting for the first 15 minutes of live data"
-        elif self.index_session and n - datetime.fromtimestamp(self.index_session[-1].time + 300, IST) > MAX_BAR_AGE:
+        elif self.index_session and n - datetime.fromtimestamp(self.index_session[-1].time + 300, IST) > self.max_bar_age:
             reason = "Latest 5-minute candle is stale"
-        elif not qt or n - qt > MAX_QUOTE_AGE:
+        elif not qt or n - qt > self.max_quote_age:
             reason = "Live quotes are stale"
         return {"ok": not reason, "reason": reason, "source": self.source, "is_live": True}
 

@@ -84,6 +84,12 @@ def restore_engine(engine, store: SupabaseStore) -> Dict:
             report["resumed_from"] = str(market.session_date)
         except Exception as e:
             report["replay_error"] = f"Could not reload real data ({e}); history restored, market is demo"
+    elif run["data_source"] == "live_yahoo":
+        try:
+            from .data.yahoo_live import YahooLiveMarket
+            engine._reset_state(YahooLiveMarket())
+        except Exception as e:
+            report["replay_error"] = f"Could not reload today's prices ({e}); history restored, market is demo"
     engine.run_id = rid
     engine.trades = [Trade(id=t["id"], symbol=t["symbol"], side=Side(t["side"]), quantity=t["quantity"],
                            entry_price=t["entry_price"], exit_price=t["exit_price"], gross_pnl=t["gross_pnl"],

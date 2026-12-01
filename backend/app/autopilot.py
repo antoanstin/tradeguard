@@ -1,8 +1,9 @@
 """Paper-trading autopilot: trades on its own every day between a start and an end time (IST).
 
 At the start time (default 09:00) it makes sure the paper account is set up with the autopilot
-capital (default Rs 1,00,000), switches paper auto-execute ON (no approval needed) and lets the
-simulated market run. At the end time (default 18:00) it squares off every open paper position,
+capital (default Rs 1,00,000), switches the market to TODAY'S real NSE prices (Yahoo, real time),
+and switches paper auto-execute ON (no approval needed). Trades happen while NSE is open
+(09:15-15:30 IST; new entries from 09:30, square-off at 15:15). At the end time (default 18:00) it squares off every open paper position,
 switches auto-execute OFF and pauses the market until the next morning.
 
 PAPER ONLY: it refuses to do anything while live mode is on, and it respects the emergency stop.
@@ -11,6 +12,7 @@ Each daily window is recorded so the dashboard can show the autopilot's total pr
 import json
 import os
 import threading
+import time as _time
 from datetime import datetime, time as dtime
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -38,9 +40,14 @@ def _now() -> datetime:
 
 
 class Autopilot:
-    def __init__(self, engine, extend_market=None):
+    LIVE_KIND = "live_yahoo"
+    RETRY_SECONDS = 300
+
+    def __init__(self, engine, make_live_market=None):
         self.engine = engine
-        self.extend_market = extend_market  # callable that loads new real-data days (or None)
+        self.make_live_market = make_live_market  # callable that switches the engine to today's real prices
+        self._last_switch_try = float("-inf")
+        self._market_error: Optional[str] = None
         self.lock = threading.RLock()
         self.settings: Dict = dict(DEFAULTS)
         self.sessions: List[Dict] = []       # finished daily windows
@@ -101,8 +108,27 @@ class Autopilot:
             else:
                 self.status = f"Sleeping. Next start {self.settings['start']} IST."
 
+    def _ensure_live_market(self) -> None:
+        """Switch to today's real prices (starts a new paper run). Retries every few minutes on failure."""
+        eng = self.engine
+        if not self.make_live_market or eng.market.kind == self.LIVE_KIND or eng.live is not None:
+            return
+        if _time.monotonic() - self._last_switch_try < self.RETRY_SECONDS:
+            return
+        self._last_switch_try = _time.monotonic()
+        try:
+            self.make_live_market()
+            self._market_error = None
+            if self.current:  # history restarted on the new data source
+                self.current = {**self.current, "run_id": eng.run_id, "start_trades": len(eng.trades)}
+                self._save()
+        except Exception as e:
+            self._market_error = f"Could not load today's market prices ({e}). Retrying in a few minutes."
+
     def open_window(self, now: datetime) -> None:
         eng = self.engine
+        if eng.live is None and not eng.risk.kill_switch:
+            self._ensure_live_market()
         with eng.lock:
             if eng.live is not None:
                 self.status = "Live mode is on: the autopilot only trades paper money, so it is not running."
@@ -119,27 +145,35 @@ class Autopilot:
             eng._log("autopilot", "autopilot_start", {"capital": cap, "at": now.isoformat()})
             self.current = {"date": now.date().isoformat(), "started_at": now.isoformat(),
                             "run_id": eng.run_id, "start_trades": len(eng.trades)}
-        self.status = f"Trading automatically until {self.settings['end']} IST."
         self._keep_running()
         self._save()
 
     def _keep_running(self) -> None:
-        """Re-assert auto mode during the window and load new days if a real-data replay ran out."""
+        """Re-assert auto mode during the window, keep today's real prices loaded, and say what it is doing."""
         eng = self.engine
+        if eng.live is not None:
+            self.status = "Live mode is on: the autopilot only trades paper money, so it is paused."
+            return
+        if eng.risk.kill_switch:
+            self.status = "Emergency stop is active. Reset it to let the autopilot trade."
+            return
+        self._ensure_live_market()
         with eng.lock:
-            if eng.live is not None or eng.risk.kill_switch:
-                return
             eng.auto_execute_paper = True
             eng.paused = False
-            finished = eng.market.finished
-        if finished and self.extend_market and not getattr(self, "_extending", False):
-            self._extending = True
-            try:
-                self.extend_market()
-            except Exception as e:
-                self.status = f"Replay data ran out and new days could not be loaded: {e}"
-            finally:
-                self._extending = False
+            health = eng.market.data_health()
+            suspended, reason = eng.risk.suspended, eng.risk.suspend_reason
+        end = self.settings["end"]
+        if self._market_error:
+            self.status = self._market_error
+        elif eng.market.kind != self.LIVE_KIND:
+            self.status = f"Trading automatically on {eng.market.label} until {end} IST."
+        elif suspended:
+            self.status = f"Running, no new trades: {reason}"
+        elif health["ok"]:
+            self.status = f"Trading automatically on today's NSE prices until {end} IST."
+        else:
+            self.status = f"Running, waiting: {health['reason']}. NSE trades 09:15-15:30 IST (new trades from 09:30)."
 
     def close_window(self, now: datetime, reason: str = "autopilot_close") -> None:
         eng = self.engine
