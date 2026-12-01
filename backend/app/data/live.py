@@ -132,19 +132,42 @@ class LiveMarket:
         self._profile_cache = None
 
     # ---------------- background refresh ----------------
+    # After a failed refresh, wait longer before the next try (2 s doubling to 2 min), and every
+    # RESET_AFTER_FAILURES failures in a row ask the feed to reconnect from scratch.
+    RETRY_MAX_SECONDS = 120.0
+    RESET_AFTER_FAILURES = 3
+
     def _loop(self):
-        last_quote = 0.0
         while True:
-            try:
-                if _time.monotonic() - last_quote >= self.quote_every and self._market_open():
-                    self.refresh_quotes()
-                    last_quote = _time.monotonic()
-                self.refresh_bars()
-            except Exception as e:
-                with self._lock:
-                    self._error = f"{type(e).__name__}: {e}"
-                log.warning("live refresh failed: %s", e)
-            _time.sleep(2)
+            _time.sleep(self._poll_once())
+
+    def _poll_once(self) -> float:
+        """One refresh attempt. Returns how long to sleep before the next one."""
+        if not hasattr(self, "_fails"):
+            self._fails, self._last_quote = 0, float("-inf")
+        try:
+            if _time.monotonic() - self._last_quote >= self.quote_every and self._market_open():
+                self.refresh_quotes()
+                self._last_quote = _time.monotonic()
+            self.refresh_bars()
+            if self._fails:
+                log.info("%s data feed recovered after %d failed refresh(es)", self.feed_name, self._fails)
+            self._fails = 0
+            return 2.0
+        except Exception as e:
+            self._fails += 1
+            with self._lock:
+                self._error = f"{type(e).__name__}: {e}"
+            log.warning("live refresh failed (%d in a row): %s", self._fails, e)
+            if self._fails % self.RESET_AFTER_FAILURES == 0:
+                try:
+                    self._reset_feed()
+                except Exception as re:
+                    log.warning("feed reset failed: %s", re)
+            return min(2.0 * 2 ** self._fails, self.RETRY_MAX_SECONDS)
+
+    def _reset_feed(self) -> None:
+        """Reconnect the data feed after repeated failures. Kite sessions need a new login, so no-op here."""
 
     def _market_open(self) -> bool:
         n = self.now()

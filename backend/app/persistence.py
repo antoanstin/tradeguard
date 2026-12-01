@@ -107,6 +107,11 @@ def restore_engine(engine, store: SupabaseStore) -> Dict:
     engine.audit = [AuditEntry(at=_dt(a["at"]), actor=a["actor"], event=a["event"], details=a["details"])
                     for a in reversed(audit)]
     report.update(run=rid, trades=len(trades), days=len(daily), data_source=run["data_source"])
+    if run["data_source"] == "live_yahoo" and engine.market.kind == "live_yahoo":
+        # Same trading day: pick up the paper positions that were open before the restart.
+        restored = engine.restore_positions(state.get(engine.POSITIONS_KEY))
+        if restored:
+            report["positions_restored"] = restored
 
     sig = state.get("signal_source") or {}
     if sig.get("model_id") and engine.market.is_real:

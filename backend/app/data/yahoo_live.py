@@ -33,6 +33,15 @@ def _download(tickers: List[str], interval: str):
                            auto_adjust=False, progress=False, threads=True)
 
 
+def reset_yahoo_session() -> None:
+    """Forget yfinance's shared session, cookie and crumb. yfinance keeps one per process; once
+    Yahoo rejects it (e.g. after rate limiting) every download in this process keeps failing,
+    while a fresh process works. The next download then starts a new session."""
+    from yfinance.data import SingletonMeta, YfData
+    with SingletonMeta._lock:
+        SingletonMeta._instances.pop(YfData, None)
+
+
 def _sub(df, ticker: str, many: bool):
     if not many:
         return df.droplevel(0, axis=1) if df.columns.nlevels > 1 else df
@@ -154,6 +163,10 @@ class YahooLiveMarket(LiveMarket):
         with self._lock:
             self._pending = {"count": len(fresh["^NSEI"]), "data": fresh}
             self._error = None
+
+    def _reset_feed(self) -> None:
+        log.warning("Yahoo downloads keep failing; starting a fresh Yahoo session")
+        reset_yahoo_session()
 
     def info(self) -> Dict:
         n = self.now()

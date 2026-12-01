@@ -121,6 +121,38 @@ class Engine:
         if self.store:
             self.store.upsert("app_state", {"key": key, "value": value, "updated_at": _now().isoformat()}, on_conflict="key")
 
+    POSITIONS_KEY = "paper_positions"
+
+    def _save_positions(self) -> None:
+        """Snapshot open PAPER positions and today's risk counters so a restart (e.g. a redeploy)
+        mid-session can pick them up again. Only for live-paced data: a replay restarts at a new
+        session, and live (real-money) positions are tracked by the LiveExecutor instead."""
+        if self.live is not None or not getattr(self.market, "is_live", False):
+            return
+        self.save_state(self.POSITIONS_KEY, {
+            "run_id": self.run_id, "date": str(self.market.session_date),
+            "positions": [p.model_dump(mode="json") for p in self.positions.values() if not p.live],
+            "trades_today": self.risk.trades_today, "realized_pnl_today": self.risk.realized_pnl_today,
+            "suspended": self.risk.suspended, "suspend_reason": self.risk.suspend_reason,
+        })
+
+    def restore_positions(self, snap: Optional[Dict]) -> int:
+        """Re-open paper positions saved by _save_positions, if they belong to this run and today's
+        session. Returns how many were restored."""
+        if not snap or snap.get("run_id") != self.run_id or snap.get("date") != str(self.market.session_date):
+            return 0
+        with self.lock:
+            for d in snap.get("positions") or []:
+                p = Position(**d)
+                self.positions[p.id] = p
+                self.risk.open_symbols.add(p.symbol)
+                self.risk.open_exposure += p.avg_price * p.quantity
+            self.risk.trades_today = max(self.risk.trades_today, int(snap.get("trades_today") or 0))
+            self.risk.realized_pnl_today = float(snap.get("realized_pnl_today") or 0.0)
+            if snap.get("suspended"):
+                self.risk.suspended, self.risk.suspend_reason = True, snap.get("suspend_reason")
+        return len(snap.get("positions") or [])
+
     def store_state(self, key: str):
         """Read back a saved app_state value (local cache first, then Supabase)."""
         if key in self._state_cache:
@@ -431,11 +463,14 @@ class Engine:
         self.risk.trades_today += 1
         self.risk.open_symbols.add(s.symbol)
         self.risk.open_exposure += res.avg_price * res.filled_qty
+        self._save_positions()
 
     def _monitor_positions(self):
         if self.live is not None:
             return self.live.monitor()
         for p in list(self.positions.values()):
+            if not self.market.session.get(p.symbol):  # restored after a restart, bars not loaded yet
+                continue
             bar = self.market.session[p.symbol][-1]
             stop_reason = "trailing_stop" if p.stop_moved else "stop_loss"
             if p.side == Side.BUY:
@@ -449,14 +484,17 @@ class Engine:
                 elif bar.low <= p.target:
                     self._exit(p, min(p.target, bar.open), "target")
         # ratchet trailing stops AFTER this bar's exits were checked (no peeking within the bar)
+        moved = False
         for p in self.positions.values():
-            if not p.trail_dist:
+            if not p.trail_dist or not self.market.session.get(p.symbol):
                 continue
             bar = self.market.session[p.symbol][-1]
             if p.side == Side.BUY and bar.high - p.trail_dist > p.stop_loss:
-                p.stop_loss, p.stop_moved = round(bar.high - p.trail_dist, 2), True
+                p.stop_loss, p.stop_moved, moved = round(bar.high - p.trail_dist, 2), True, True
             elif p.side == Side.SELL and bar.low + p.trail_dist < p.stop_loss:
-                p.stop_loss, p.stop_moved = round(bar.low + p.trail_dist, 2), True
+                p.stop_loss, p.stop_moved, moved = round(bar.low + p.trail_dist, 2), True, True
+        if moved:
+            self._save_positions()
         for p in self.positions.values():
             p.ltp = self.market.ltp(p.symbol)
             sign = 1 if p.side == Side.BUY else -1
@@ -503,6 +541,7 @@ class Engine:
         rm.update_suspension(self.cfg, self.risk)
         if self.risk.suspended:
             self._log("risk_manager", "trading_suspended", {"reason": self.risk.suspend_reason})
+        self._save_positions()
 
     def _end_of_day(self):
         if self.cfg:
