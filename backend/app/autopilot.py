@@ -13,7 +13,7 @@ import json
 import os
 import threading
 import time as _time
-from datetime import datetime, time as dtime
+from datetime import date, datetime, time as dtime
 from pathlib import Path
 from typing import Dict, List, Optional
 from zoneinfo import ZoneInfo
@@ -90,6 +90,11 @@ class Autopilot:
         start, end = _hm(self.settings["start"]), _hm(self.settings["end"])
         return start <= t < end if start < end else (t >= start or t < end)  # supports overnight windows
 
+    def _is_stale(self, now: datetime) -> bool:
+        """A window left open from an earlier day (windows that run past midnight are left alone)."""
+        start, end = _hm(self.settings["start"]), _hm(self.settings["end"])
+        return start < end and self.current.get("date", now.date().isoformat()) < now.date().isoformat()
+
     def check(self, now: Optional[datetime] = None) -> None:
         """Called every few seconds by the server loop."""
         now = now or _now()
@@ -98,6 +103,11 @@ class Autopilot:
                 if self.current:
                     self.close_window(now, reason="autopilot_off")
                 return
+            if self.current and self._is_stale(now):
+                # The server was down when this window should have closed (e.g. at 18:00 yesterday):
+                # close it as of its scheduled end so today's trades are not booked to that day.
+                end = datetime.combine(date.fromisoformat(self.current["date"]), _hm(self.settings["end"]), now.tzinfo)
+                self.close_window(end)
             if self.in_window(now):
                 if not self.current:
                     self.open_window(now)

@@ -87,3 +87,15 @@ def test_live_market_failure_is_reported(pilot):
     pilot.check(at(9, 0))
     assert pilot.current is not None
     assert "network down" in pilot.summary()["status"]
+
+
+def test_window_left_open_overnight_is_closed_before_today(pilot):
+    """Server down at 18:00: next morning the old window is closed as of 18:00 and a new one opens."""
+    pilot.check(at(9, 0, 1))
+    assert pilot.current["date"] == "2026-12-01"
+    pilot.check(at(10, 6, 2))  # first check after the outage, inside today's window
+    assert len(pilot.sessions) == 1
+    assert pilot.sessions[0]["date"] == "2026-12-01"
+    assert pilot.sessions[0]["ended_at"].startswith("2026-12-01T18:00")
+    assert pilot.current["date"] == "2026-12-02"
+    assert pilot.engine.auto_execute_paper and not pilot.engine.paused
