@@ -10,6 +10,8 @@ from typing import Dict, Optional
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.middleware.base import BaseHTTPMiddleware
 from pydantic import BaseModel, Field
 
 from .core.analysis import analyze
@@ -27,6 +29,23 @@ from .auth import AuthMiddleware, AuthService, MIN_PASSWORD, allowed_emails, set
 
 AUTH = AuthService()
 app.add_middleware(AuthMiddleware, service=AUTH)
+
+# Restoring saved state can mean downloading years of prices (Yahoo, Supabase). That runs in the
+# background so the server answers at once; until it is done, /api calls get a clear 503.
+READY = threading.Event()
+STARTUP_ALLOWED = {"/api/health", "/api/auth/status"}
+
+
+class StartingUpMiddleware(BaseHTTPMiddleware):
+    async def dispatch(self, request: Request, call_next):
+        p = request.url.path
+        if READY.is_set() or request.method == "OPTIONS" or not p.startswith("/api/") or p in STARTUP_ALLOWED:
+            return await call_next(request)
+        return JSONResponse({"detail": "Starting up: restoring your paper trading and loading market data. Try again in a minute."},
+                            status_code=503, headers={"Retry-After": "15"})
+
+
+app.add_middleware(StartingUpMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip().rstrip("/") for o in os.getenv("CORS_ORIGINS", "http://localhost:3000").split(",") if o.strip()],
@@ -78,7 +97,23 @@ def _init_persistence():
     threading.Thread(target=_background_sync, daemon=True).start()
 
 
-_init_persistence()
+def _startup_restore():
+    try:
+        _init_persistence()
+    except Exception as e:  # never stay "starting" forever
+        STORE_REPORT["restore_error"] = str(e)[:300]
+        if not engine.run_id:
+            engine.new_run()
+    finally:
+        STORE_REPORT["startup_seconds"] = round(time.monotonic() - _BOOT, 1)
+        try:
+            AUTOPILOT._load()  # its saved state lives in the database, which is only connected now
+        except Exception:
+            pass
+        READY.set()
+
+
+_BOOT = time.monotonic()
 
 # ---------- broker (Phase 7: connect + read-only; no live orders) ----------
 from .brokers.manager import BrokerManager, live_checklist  # noqa: E402
@@ -100,17 +135,20 @@ AUTOPILOT = Autopilot(engine, make_live_market=_autopilot_live_market)
 
 @app.on_event("startup")
 async def _start_loop():
+    threading.Thread(target=_startup_restore, name="startup-restore", daemon=True).start()
+
     async def loop():
         while True:
             await asyncio.sleep(max(engine.tick_seconds, 5) if getattr(engine.market, "is_live", False) else engine.tick_seconds)
-            if not getattr(engine, "paused", False):
+            if READY.is_set() and not getattr(engine, "paused", False):
                 await asyncio.to_thread(engine.tick)
     asyncio.create_task(loop())
 
     async def autopilot_loop():
         while True:
             try:
-                await asyncio.to_thread(AUTOPILOT.check)
+                if READY.is_set():
+                    await asyncio.to_thread(AUTOPILOT.check)
             except Exception as e:  # never let the scheduler die
                 AUTOPILOT.status = f"Autopilot error: {e}"
             await asyncio.sleep(15)
@@ -120,7 +158,8 @@ async def _start_loop():
 # ---------- health (public, for the hosting platform) ----------
 @app.get("/api/health")
 def health():
-    return {"ok": True, "market": engine.market.kind, "database": engine.store is not None}
+    return {"ok": True, "ready": READY.is_set(), "market": engine.market.kind, "database": engine.store is not None,
+            "startup_seconds": STORE_REPORT.get("startup_seconds")}
 
 
 # ---------- login ----------

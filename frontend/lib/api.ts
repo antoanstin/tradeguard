@@ -6,11 +6,20 @@ export const API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 export async function api<T = any>(path: string, init?: RequestInit): Promise<T> {
   const token = await accessToken();
-  const r = await fetch(`${API}${path}`, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(init?.headers || {}) },
-    cache: "no-store",
-  });
+  // Reads give up after 20 s so a hung backend shows an error instead of "Loading…" forever.
+  // Writes (switching data, training) can legitimately take longer, so they have no timeout.
+  const isRead = !init?.method || init.method === "GET";
+  let r: Response;
+  try {
+    r = await fetch(`${API}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}), ...(init?.headers || {}) },
+      cache: "no-store",
+      signal: init?.signal ?? (isRead && typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(20000) : undefined),
+    });
+  } catch (e: any) {
+    throw new Error(e?.name === "TimeoutError" ? "the server is not responding" : "cannot reach the server");
+  }
   if (r.status === 401 && typeof window !== "undefined") window.dispatchEvent(new Event("tg-auth-required"));
   if (!r.ok) {
     let msg = r.statusText;

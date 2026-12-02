@@ -94,7 +94,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
               <div className="hidden md:block"><button className="btn-ghost text-xs" onClick={() => signOut()} title="Log out">Log out</button></div>
             </div>
           </div>
-          {error && <div className="bg-loss/15 text-loss text-sm px-4 py-2">Backend unreachable ({error}). Start it with <code>uvicorn app.main:app --port 8000</code>. No trading happens without data.</div>}
+          {error && (error.startsWith("Starting up")
+            ? <div className="bg-warn/15 text-warn text-sm px-4 py-2">{error}</div>
+            : <div className="bg-loss/15 text-loss text-sm px-4 py-2">Backend unreachable ({error}). Locally, start it with <code>uvicorn app.main:app --port 8000</code>; when hosted, check the backend service. No trading happens without data.</div>)}
           {s?.kill_switch && <div className="bg-loss/15 text-loss text-sm px-4 py-2 font-medium">Emergency stop is active. All positions were closed and no new trades will be placed.</div>}
           {s?.suspended && !s.kill_switch && <div className="bg-warn/15 text-warn text-sm px-4 py-2">{s.status_message}</div>}
         </header>
